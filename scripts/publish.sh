@@ -73,7 +73,12 @@ export_tag() {
   else
     et_tag=$(export_gh api "repos/${EXPORT_REPO}/releases/latest" --jq .tag_name) || exit 1
   fi
-  if ! printf '%s' "$et_tag" | grep -Eqx 'export-[A-Za-z0-9._-]+' || [ "$(printf '%s' "$et_tag" | wc -l)" -ne 0 ]; then
+  case "$et_tag" in
+    export-*[!A-Za-z0-9._-]* | export-) et_ok=0 ;;
+    export-*) et_ok=1 ;;
+    *) et_ok=0 ;;
+  esac
+  if [ "$et_ok" -eq 0 ]; then
     echo "publish: ERROR the export release ${et_tag} is not an export- tag" >&2
     exit 1
   fi
@@ -159,10 +164,11 @@ pick_tag() {
 # latest release.
 check_tag() {
   case "$1" in
-    *[!v0-9.]*) ct_ok=0 ;;
-    *) ct_ok=1 ;;
+    v[0-9][0-9][0-9][0-9].[0-9][0-9].[0-9][0-9]) ct_ok=1 ;;
+    v[0-9][0-9][0-9][0-9].[0-9][0-9].[0-9][0-9].[0-9][0-9][0-9][0-9]) ct_ok=1 ;;
+    *) ct_ok=0 ;;
   esac
-  if [ "$ct_ok" -eq 0 ] || ! printf '%s' "$1" | grep -Eqx 'v[0-9]{4}\.[0-9]{2}\.[0-9]{2}(\.[0-9]{4})?'; then
+  if [ "$ct_ok" -eq 0 ]; then
     echo "publish: ERROR ${1} is not a vYYYY.MM.DD or vYYYY.MM.DD.HHMM tag, which readers of the latest release refuse" >&2
     exit 1
   fi
