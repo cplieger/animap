@@ -269,6 +269,18 @@ func TestFetchAnswers(t *testing.T) {
 		r[at] = reply{status: status}
 		return r
 	}
+	hop := func(i int) string { return "https://github.com/hop/" + strconv.Itoa(i) }
+	// hops is a chain of n same-host 302s from the document to hop(n), which answers it.
+	hops := func(n int) map[string]reply {
+		r := maps.Clone(ok)
+		prev := doc
+		for i := 1; i <= n; i++ {
+			r[prev] = reply{status: http.StatusFound, location: hop(i)}
+			prev = hop(i)
+		}
+		r[prev] = reply{status: http.StatusOK, body: body}
+		return r
+	}
 	type row struct {
 		name    string
 		replies map[string]reply
@@ -296,6 +308,9 @@ func TestFetchAnswers(t *testing.T) {
 		{name: "a redirect to ftp", replies: to(doc, "ftp://release-assets.githubusercontent.com/a", http.StatusFound), want: ErrRedirect, at: doc, code: http.StatusFound, notAsked: "ftp://release-assets.githubusercontent.com/a"},
 		{name: "a redirect to gopher", replies: to(doc, "gopher://github.com/a", http.StatusFound), want: ErrRedirect, at: doc, code: http.StatusFound, notAsked: "gopher://github.com/a"},
 		{name: "a redirect with no Location", replies: answer(doc, http.StatusFound), want: ErrRelease, at: doc, code: http.StatusFound},
+		// httpclient's default hop cap is part of Fetch's contract: five hops are followed, the sixth is refused unasked.
+		{name: "a sixth hop on the source's host", replies: hops(6), want: ErrRedirect, at: hop(5), code: http.StatusFound, notAsked: hop(6)},
+		{name: "five hops on the source's host", replies: hops(5)},
 		{name: "a redirect to a 404", replies: func() map[string]reply {
 			r := to(doc, assets, http.StatusFound)
 			r[assets] = reply{status: http.StatusNotFound}
