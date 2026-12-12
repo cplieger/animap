@@ -10,7 +10,7 @@ require (
 
 require (
 	github.com/cplieger/go/httpclient v1.2.0 // indirect
-	github.com/cplieger/go/jsonx v1.1.0 // indirect
+	github.com/cplieger/go/jsonx v1.1.1 // indirect
 	golang.org/x/text v0.45.0 // indirect
 )
 
