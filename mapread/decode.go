@@ -70,8 +70,9 @@ func (l Limits) orDefault() Limits {
 }
 
 // Errors Decode, Source.Latest and Release.Fetch return, matched with
-// errors.Is. An empty body, a truncated one and a failed read are plain
-// wrapped errors, so a caller can treat them as transient; these are not.
+// errors.Is. Each refuses the release or its document; Refusal reports
+// which. An empty or truncated body, a failed read and a failed HTTP status
+// match none of them.
 var (
 	ErrVersion     = errors.New("mapread: unsupported version")
 	ErrNotDocument = errors.New("mapread: not an animap document")

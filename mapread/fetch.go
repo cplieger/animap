@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/cplieger/go/httpclient/v2"
 )
@@ -41,18 +42,71 @@ type Fetched struct {
 	SHA256 [32]byte
 }
 
-// StatusError is the status of every answer Latest or Fetch refuses for its
-// status or its redirect; a 200 refused for its body carries none, and nor
-// does a redirect whose Location net/http cannot parse, which fails inside
-// net/http as its *url.Error.
+// StatusError is an answer Latest or Fetch did not take for its status: any
+// but 200, or a redirect they did not follow. Alone it refuses nothing (see
+// Refusal); ErrRelease or ErrRedirect wraps one when the answer judges the
+// release. A 200 refused for its body carries none, and nor does a failed
+// transfer or a redirect whose Location net/http cannot parse.
 type StatusError struct {
-	URL  string
-	Code int
+	URL         string
+	Code        int
+	hint        time.Duration
+	rateLimited bool
+}
+
+var (
+	_ httpclient.Transient      = (*StatusError)(nil)
+	_ httpclient.RetryAfterHint = (*StatusError)(nil)
+)
+
+// newStatusError is resp's status as at's answer. Its rate-limit marks are
+// read here, once, because X-RateLimit-Reset counts from the answer.
+func newStatusError(at string, resp *http.Response) *StatusError {
+	se := &StatusError{URL: at, Code: resp.StatusCode}
+	retry := httpclient.ParseRetryAfter(resp.Header.Get("Retry-After"))
+	se.rateLimited = se.Code == http.StatusTooManyRequests || se.Code == http.StatusForbidden &&
+		(retry > 0 || strings.TrimSpace(resp.Header.Get("X-RateLimit-Remaining")) == "0")
+	if se.rateLimited {
+		se.hint = retry
+		if se.hint == 0 {
+			se.hint = untilReset(resp.Header.Get("X-RateLimit-Reset"))
+		}
+	}
+	return se
+}
+
+// untilReset is the wait until v, a Unix second, within [0, RetryAfterCap];
+// zero when v is not one.
+func untilReset(v string) time.Duration {
+	sec, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64)
+	if err != nil {
+		return 0
+	}
+	return min(max(time.Until(time.Unix(sec, 0)), 0), httpclient.RetryAfterCap)
 }
 
 func (e *StatusError) Error() string {
 	return e.URL + " answered HTTP " + strconv.Itoa(e.Code)
 }
+
+// IsTransient reports whether the same request may succeed soon: a 408, or
+// a 5xx other than 501, 505, 506, 508, 510 and 511, which repeat their
+// answer. A 429 is not: it is RateLimited.
+func (e *StatusError) IsTransient() bool {
+	return e.Code != http.StatusTooManyRequests && httpclient.IsRetryableStatus(e.Code)
+}
+
+// RateLimited reports a rate limit: a 429, or a 403 carrying Retry-After or
+// X-RateLimit-Remaining 0, as GitHub marks one. It is neither transient nor
+// a refusal.
+func (e *StatusError) RateLimited() bool {
+	return e.rateLimited || e.Code == http.StatusTooManyRequests
+}
+
+// RetryAfterHint is how long a rate limit asks to wait: Retry-After, else
+// until X-RateLimit-Reset, at most 60 seconds (httpclient.RetryAfterCap).
+// It is zero for an answer that is not RateLimited or names no usable time.
+func (e *StatusError) RetryAfterHint() time.Duration { return e.hint }
 
 var (
 	segmentRE = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
@@ -97,10 +151,10 @@ func repoSegment(s string) bool {
 // answers releases/latest with a 302 to the tag's page. A transferred or
 // renamed repository answers with a 301 or 308 to its new releases/latest
 // on the same host; Latest follows one and returns a Release whose Source
-// names the new repository. An HTTP 408, 425, 429 or 5xx answer is a plain
-// *StatusError a caller can retry; any other, a 302 to anything but a dated
-// data release's tag or a second move included, is ErrRelease wrapping
-// one. c must not be nil; its CheckRedirect is not used.
+// names the new repository. A 302 to anything but a dated data release's
+// tag, a move it cannot follow and a second move are ErrRelease wrapping the
+// answer's *StatusError; any other status is that plain *StatusError. c must
+// not be nil; its CheckRedirect is not used.
 func (s Source) Latest(ctx context.Context, c *http.Client) (Release, error) {
 	if c == nil {
 		return Release{}, errors.New("mapread: Latest needs an HTTP client")
@@ -116,36 +170,43 @@ func (s Source) Latest(ctx context.Context, c *http.Client) (Release, error) {
 	if err != nil {
 		return Release{}, err
 	}
-	if a.code == http.StatusMovedPermanently || a.code == http.StatusPermanentRedirect {
-		if s.Repo, err = moved(base, latest, a); err != nil {
+	if isMove(a.se.Code) {
+		if s.Repo, err = moved(base, a); err != nil {
 			return Release{}, err
 		}
 		latest = base.String() + "/" + s.Repo + "/releases/latest"
 		if a, err = ask(ctx, &nc, latest); err != nil {
 			return Release{}, err
 		}
+		if isMove(a.se.Code) {
+			return Release{}, fmt.Errorf("%w: latest release moved twice: %w", ErrRelease, a.se)
+		}
 	}
-	if a.code != http.StatusFound {
-		return Release{}, statusError(latest, a.code)
+	if a.se.Code != http.StatusFound {
+		return Release{}, a.se
 	}
-	loc, se, err := location(latest, a)
+	loc, err := location(a)
 	if err != nil {
 		return Release{}, err
 	}
 	prefix := base.String() + "/" + s.Repo + "/releases/tag/"
 	tag, ok := strings.CutPrefix(loc, prefix)
 	if !ok || !tagRE.MatchString(tag) {
-		return Release{}, fmt.Errorf("%w: latest release points at %q, not %s<vYYYY.MM.DD>: %w", ErrRelease, loc, prefix, se)
+		return Release{}, fmt.Errorf("%w: latest release points at %q, not %s<vYYYY.MM.DD>: %w", ErrRelease, loc, prefix, a.se)
 	}
 	return Release{Source: s, Tag: tag}, nil
+}
+
+func isMove(code int) bool {
+	return code == http.StatusMovedPermanently || code == http.StatusPermanentRedirect
 }
 
 // answer is a response with its body closed: its status, and its Location
 // resolved or the reason it has none.
 type answer struct {
+	se     *StatusError
 	locErr error
 	loc    string
-	code   int
 }
 
 // ask requests u through c, which follows no redirect.
@@ -161,7 +222,7 @@ func ask(ctx context.Context, c *http.Client, u string) (answer, error) {
 	_ = resp.Body.Close()
 	// Location resolves against resp.Request, which a RoundTripper need not set.
 	resp.Request = req
-	a := answer{code: resp.StatusCode}
+	a := answer{se: newStatusError(u, resp)}
 	if loc, err := resp.Location(); err != nil {
 		a.locErr = err
 	} else {
@@ -170,11 +231,11 @@ func ask(ctx context.Context, c *http.Client, u string) (answer, error) {
 	return a, nil
 }
 
-// moved is the owner/name a 301 or 308 from latest moves the repository
-// to, on base's host
+// moved is the owner/name a 301 or 308 moves the repository to, on base's
+// host
 // (https://docs.github.com/en/repositories/creating-and-managing-repositories/transferring-a-repository).
-func moved(base *url.URL, latest string, a answer) (string, error) {
-	loc, se, err := location(latest, a)
+func moved(base *url.URL, a answer) (string, error) {
+	loc, err := location(a)
 	if err != nil {
 		return "", err
 	}
@@ -183,29 +244,27 @@ func moved(base *url.URL, latest string, a answer) (string, error) {
 		repo, ok = strings.CutSuffix(repo, "/releases/latest")
 	}
 	if !ok || !validRepo(repo) {
-		return "", fmt.Errorf("%w: latest release moved to %q, not %s/<owner>/<name>/releases/latest: %w", ErrRelease, loc, base, se)
+		return "", fmt.Errorf("%w: latest release moved to %q, not %s/<owner>/<name>/releases/latest: %w", ErrRelease, loc, base, a.se)
 	}
 	return repo, nil
 }
 
-// location is the Location of a, latest's answer, and the *StatusError a
-// refusal of it carries.
-func location(latest string, a answer) (string, *StatusError, error) {
-	se := &StatusError{URL: latest, Code: a.code}
+// location is a's Location; an answer with none is ErrRelease.
+func location(a answer) (string, error) {
 	if a.locErr != nil {
-		return "", nil, fmt.Errorf("%w: latest release: %w: %w", ErrRelease, a.locErr, se)
+		return "", fmt.Errorf("%w: latest release: %w: %w", ErrRelease, a.locErr, a.se)
 	}
-	return a.loc, se, nil
+	return a.loc, nil
 }
 
 // Fetch downloads r's animap.json and its .sha256 sidecar, both at r.Tag,
 // checks the body against the sidecar and decodes it under lim. Redirects
 // are followed only over HTTPS to the Source's host and GitHub's asset
-// hosts; another is ErrRedirect wrapping the redirect's *StatusError. An
-// HTTP 408, 425, 429 or 5xx answer is a plain, retryable *StatusError; any
-// other but 200 is ErrRelease wrapping one. A mismatch or malformed sidecar
-// is ErrChecksum, a body over lim.MaxDocumentBytes ErrTooLarge. c must not
-// be nil; its CheckRedirect is not used.
+// hosts; another is ErrRedirect wrapping the redirect's *StatusError. Any
+// other answer but 200 is a plain *StatusError. A tag that is not a dated
+// data release's is ErrRelease, a mismatched or malformed sidecar
+// ErrChecksum, a body over lim.MaxDocumentBytes ErrTooLarge. c must not be
+// nil; its CheckRedirect is not used.
 func (r Release) Fetch(ctx context.Context, c *http.Client, lim Limits) (Fetched, error) {
 	if c == nil {
 		return Fetched{}, errors.New("mapread: Fetch needs an HTTP client")
@@ -246,27 +305,6 @@ func (r Release) Fetch(ctx context.Context, c *http.Client, lim Limits) (Fetched
 	return Fetched{Document: doc, Bytes: int64(len(body)), SHA256: want}, nil
 }
 
-// transient reports a status that says nothing about the release: a
-// timeout, a rate limit or a server failure (RFC 9110 §15.5.9, §15.6;
-// RFC 8470 §5.2; RFC 6585 §4).
-func transient(status int) bool {
-	switch status {
-	case http.StatusRequestTimeout, http.StatusTooEarly, http.StatusTooManyRequests:
-		return true
-	}
-	return status >= 500 && status <= 599
-}
-
-// statusError is u's answer code as an error: a *StatusError, wrapped in
-// ErrRelease unless the status is transient.
-func statusError(u string, code int) error {
-	se := &StatusError{URL: u, Code: code}
-	if transient(code) {
-		return se
-	}
-	return fmt.Errorf("%w: %w", ErrRelease, se)
-}
-
 func redirects(baseHost string) func(*http.Request, []*http.Request) error {
 	policy := httpclient.RedirectPolicy(httpclient.WithAllowedHosts(append([]string{baseHost}, assetHosts...)...))
 	return func(req *http.Request, via []*http.Request) error {
@@ -279,7 +317,7 @@ func redirects(baseHost string) func(*http.Request, []*http.Request) error {
 		if err != nil {
 			// req.Response is the redirect that asked for req; via's last
 			// request received it. A RoundTripper need not set Response.Request.
-			se := &StatusError{URL: via[len(via)-1].URL.String(), Code: req.Response.StatusCode}
+			se := newStatusError(via[len(via)-1].URL.String(), req.Response)
 			return fmt.Errorf("%w: %w: %w", ErrRedirect, err, se)
 		}
 		return nil
@@ -288,7 +326,7 @@ func redirects(baseHost string) func(*http.Request, []*http.Request) error {
 
 // get reads one asset of at most limit bytes through c under policy,
 // refusing a longer one with over. Any answer but 200, a 3xx the client did
-// not follow included, is a statusError of the URL that gave it.
+// not follow included, is the *StatusError of the URL that gave it.
 func get(ctx context.Context, c http.Client, policy func(*http.Request, []*http.Request) error, u string, limit int64, over error) ([]byte, error) {
 	// at is the last URL the policy let the client follow, which is the one
 	// that answered: Response.Request may be unset.
@@ -310,7 +348,7 @@ func get(ctx context.Context, c http.Client, policy func(*http.Request, []*http.
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return nil, statusError(at, resp.StatusCode)
+		return nil, newStatusError(at, resp)
 	}
 	lr := &io.LimitedReader{R: resp.Body, N: limit}
 	body, err := io.ReadAll(lr)
