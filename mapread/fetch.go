@@ -166,7 +166,9 @@ func (s Source) base() (*url.URL, error) {
 }
 
 // GitHub's length limits: a login of at most 39 characters
-// (https://docs.github.com/en/enterprise-server@3.22/admin/managing-iam/iam-configuration-reference/username-considerations-for-external-authentication)
+// (https://docs.github.com/en/enterprise-server@3.22/admin/managing-iam/iam-configuration-reference/username-considerations-for-external-authentication,
+// which states it for users; an organization's name is a login in the same
+// namespace, so the cap binds either owner)
 // and a repository name of at most 100
 // (https://docs.github.com/en/repositories/creating-and-managing-repositories/creating-a-new-repository).
 const (
