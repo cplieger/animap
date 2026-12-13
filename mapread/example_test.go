@@ -1,7 +1,9 @@
 package mapread_test
 
 import (
+	"context"
 	"fmt"
+	"net/http"
 	"os"
 
 	"github.com/cplieger/animap/mapread"
@@ -87,4 +89,22 @@ func ExampleIndex_Episode() {
 	// special 5: listed, AniDB episode id 2005, TVDB lands
 	//   on TVDB 500 S0E5, TVDB episode id 5005, default true
 	// special 50: not listed, AniDB episode id 0, TVDB nowhere
+}
+
+func ExampleRefusal() {
+	for _, err := range []error{
+		fmt.Errorf("refresh: %w", mapread.ErrChecksum),
+		&mapread.StatusError{URL: "https://github.com/cplieger/animap/releases/latest", Code: http.StatusServiceUnavailable},
+		context.DeadlineExceeded,
+	} {
+		if r := mapread.Refusal(err); r != nil {
+			fmt.Println("remember the tag as refused:", r)
+		} else {
+			fmt.Println("try again at the next refresh:", err)
+		}
+	}
+	// Output:
+	// remember the tag as refused: mapread: checksum mismatch
+	// try again at the next refresh: https://github.com/cplieger/animap/releases/latest answered HTTP 503
+	// try again at the next refresh: context deadline exceeded
 }

@@ -367,37 +367,70 @@ func named(a *Anime, k Kind, n int) AniDBEpisode {
 func (x *Index) Routes(e Entry) Routes {
 	var r Routes
 	var movies agreement
+	seen := map[int]bool{}
 	for _, p := range e.Parts {
 		a := x.row(p.AniDBID)
 		if a == nil {
 			continue
 		}
-		r.addPart(a, p, &movies)
+		r.addPart(a, p, &movies, seen)
 	}
 	r.TMDBMovies = movies.list()
 	return r
 }
 
 // addPart adds the series p's episodes land on, else a's TVDBID, and
-// gives m each episode's movies.
-func (r *Routes) addPart(a *Anime, p Part, m *agreement) {
+// gives m the movies of each run and gap p crosses, once: every episode
+// of one states the same list.
+func (r *Routes) addPart(a *Anime, p Part, m *agreement, seen map[int]bool) {
 	k, from, to := partRange(a, p)
 	landed := false
-	for n := from; n <= to; n++ {
-		run := covering(a.Episodes, k, n)
+	for run := range crossed(a.Episodes, k, from, to) {
 		if run == nil {
 			m.add(nil)
 			continue
 		}
 		m.add(run.TMDBMovies)
-		if run.TVDB != nil {
-			for _, t := range *run.TVDB {
-				r.TVDB, landed = appendNew(r.TVDB, t.on(a.TVDBID)), true
-			}
+		for _, t := range run.targets() {
+			r.addSeries(seen, t.on(a.TVDBID))
+			landed = true
 		}
 	}
 	if !landed {
-		r.TVDB = appendNew(r.TVDB, a.TVDBID)
+		r.addSeries(seen, a.TVDBID)
+	}
+}
+
+// addSeries appends s to r's series unless it is 0 or in seen.
+func (r *Routes) addSeries(seen map[int]bool, s int) {
+	if s > 0 && !seen[s] {
+		seen[s] = true
+		r.TVDB = append(r.TVDB, s)
+	}
+}
+
+// crossed yields, in episode order, each run of kind k holding an episode
+// from from to to, and nil once for each stretch of them no run covers.
+func crossed(runs []Run, k Kind, from, to int) iter.Seq[*Run] {
+	return func(yield func(*Run) bool) {
+		o := k.order()
+		i := sort.Search(len(runs), func(i int) bool {
+			ro := runs[i].Kind.order()
+			return ro > o || ro == o && runs[i].End >= from
+		})
+		next := from
+		for ; next <= to && i < len(runs) && runs[i].Kind == k && runs[i].Start <= to; i++ {
+			if runs[i].Start > next && !yield(nil) {
+				return
+			}
+			if !yield(&runs[i]) {
+				return
+			}
+			next = runs[i].End + 1
+		}
+		if next <= to {
+			yield(nil)
+		}
 	}
 }
 
@@ -437,8 +470,7 @@ func (x *Index) Movies(e Entry) [][]int {
 			continue
 		}
 		k, from, to := partRange(a, p)
-		for n := from; n <= to; n++ {
-			r := covering(a.Episodes, k, n)
+		for r := range crossed(a.Episodes, k, from, to) {
 			if r == nil || r.TMDBMovies == nil || slices.ContainsFunc(out, func(l []int) bool { return slices.Equal(l, r.TMDBMovies) }) {
 				continue
 			}

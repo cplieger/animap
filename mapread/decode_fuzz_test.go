@@ -14,7 +14,8 @@ import (
 // Statement in a closed state and a reference naming no episode false;
 // AtTVDB, AtTVDBEpisodeID and AtTMDBMovie finding each run's first episode
 // where it lands; TVDBSeasons counting every entry episode on every series
-// as TVDBReading.On reads it; and a document Encode can express
+// as TVDBReading.On reads it; Routes and Movies agreeing with Episode's
+// answer for each episode; and a document Encode can express
 // re-encoding to a canonical form Decode accepts and reads back equal.
 func FuzzDecode_canonical(f *testing.F) {
 	b, err := Encode(sample())
@@ -93,11 +94,15 @@ func FuzzDecode_canonical(f *testing.F) {
 func readEntries(t *testing.T, x *Index, doc *Document) {
 	t.Helper()
 	for _, e := range doc.Entries {
-		x.Routes(e)
+		if got, want := x.Routes(e), routesByEpisode(x, e); !reflect.DeepEqual(got, want) {
+			t.Fatalf("Routes(%d) = %+v, want %+v as Episode reads each episode", e.AniListID, got, want)
+		}
 		if got, want := x.TVDBSeasons(e), seasonsOn(x, e); !reflect.DeepEqual(got, want) {
 			t.Fatalf("TVDBSeasons(%d) = %+v, want %+v as On reads every series", e.AniListID, got, want)
 		}
-		x.Movies(e)
+		if got, want := x.Movies(e), moviesByEpisode(x, e); !reflect.DeepEqual(got, want) {
+			t.Fatalf("Movies(%d) = %v, want %v as Episode reads each episode", e.AniListID, got, want)
+		}
 		for _, ep := range x.Episodes(e) {
 			for _, ref := range ep.Refs {
 				checkEpisode(t, x, ref.Ref)

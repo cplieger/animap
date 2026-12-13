@@ -2,6 +2,7 @@ package mapread
 
 import (
 	"fmt"
+	"slices"
 	"testing"
 )
 
@@ -148,4 +149,59 @@ func checkEpisode(t *testing.T, x *Index, ref Ref) {
 	if (ep.Listing == Listed) != (ep.ID > 0) || ep.Listing < ListingUnknown || ep.Listing > NotListed {
 		t.Errorf("%s: listing %d with id %d", where, ep.Listing, ep.ID)
 	}
+}
+
+// routesByEpisode is e's Routes read one AniDB episode at a time through
+// Episode: per part, each placement's series in episode then target
+// order, else the row's TVDBID, and the movie list every episode states.
+func routesByEpisode(x *Index, e Entry) Routes {
+	var r Routes
+	var lists [][]int
+	addSeries := func(s int) {
+		if s > 0 && !slices.Contains(r.TVDB, s) {
+			r.TVDB = append(r.TVDB, s)
+		}
+	}
+	for _, p := range e.Parts {
+		a := x.row(p.AniDBID)
+		if a == nil {
+			continue
+		}
+		landed := false
+		for _, ep := range x.Episodes(Entry{Parts: []Part{p}}) {
+			for _, ref := range ep.Refs {
+				st, _ := x.Episode(ref.Ref)
+				lists = append(lists, st.TMDBMovies)
+				if st.TVDB == nil {
+					continue
+				}
+				for _, pl := range st.TVDB.Placements {
+					addSeries(pl.Series)
+					landed = true
+				}
+			}
+		}
+		if !landed {
+			addSeries(a.TVDBID)
+		}
+	}
+	if len(lists) > 0 && !slices.ContainsFunc(lists, func(l []int) bool { return !slices.Equal(l, lists[0]) }) {
+		r.TMDBMovies = slices.Clone(lists[0])
+	}
+	return r
+}
+
+// moviesByEpisode is e's Movies read one AniDB episode at a time through
+// Episode: each list an episode states, once, in episode order.
+func moviesByEpisode(x *Index, e Entry) [][]int {
+	var out [][]int
+	for _, ep := range x.Episodes(e) {
+		for _, ref := range ep.Refs {
+			st, _ := x.Episode(ref.Ref)
+			if st.TMDBMovies != nil && !slices.ContainsFunc(out, func(l []int) bool { return slices.Equal(l, st.TMDBMovies) }) {
+				out = append(out, st.TMDBMovies)
+			}
+		}
+	}
+	return out
 }

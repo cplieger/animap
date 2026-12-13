@@ -10,7 +10,6 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"slices"
 	"strconv"
@@ -19,9 +18,11 @@ import (
 	"testing"
 )
 
-// release is a fake GitHub: releases/latest answers with latest, and each
-// asset path with its body. An asset in cut declares that many bytes more
-// than it sends. It records every path asked.
+// release is a fake GitHub: releases/latest answers with latest, each
+// asset path with its body, and the REST API under /api/v3 with the
+// publish workflow's record of any tag no asset path overrides, listing the
+// animap.json it serves. A path in cut declares that many bytes more than it
+// sends. It records every path asked.
 type release struct {
 	assets map[string]string
 	cut    map[string]int
@@ -39,6 +40,9 @@ func (f *release) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	body, ok := f.assets[r.URL.Path]
+	if repo, tg, found := strings.Cut(strings.TrimPrefix(r.URL.Path, "/api/v3/repos/"), "/releases/tags/"); !ok && found && strings.HasPrefix(r.URL.Path, "/api/v3/repos/") {
+		body, ok = recordOf(tg, "github-actions[bot]", f.assets["/"+repo+"/releases/download/"+tg+"/animap.json"]), true
+	}
 	if !ok {
 		http.NotFound(w, r)
 		return
@@ -50,9 +54,31 @@ func (f *release) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 const (
-	tag       = "v2026.10.16"
-	assetPath = "/cplieger/animap/releases/download/" + tag + "/animap.json"
+	tag        = "v2026.10.16"
+	assetPath  = "/cplieger/animap/releases/download/" + tag + "/animap.json"
+	recordPath = "/repos/cplieger/animap/releases/tags/" + tag
+	recordURL  = "https://api.github.com" + recordPath
 )
+
+// recordOf is GitHub's REST API record of the release at tag, created by
+// login, whose animap.json is body with its sidecar, both uploaded by the
+// publish workflow
+// (https://docs.github.com/en/rest/releases/releases#get-a-release-by-tag-name).
+func recordOf(tag, login, body string) string {
+	return recordWith(tag, login, assetOf("animap.json", "github-actions[bot]", body), assetOf("animap.json.sha256", "github-actions[bot]", sidecar(body)))
+}
+
+// recordWith is the record of the release at tag, created by login, listing
+// assets.
+func recordWith(tag, login string, assets ...string) string {
+	return fmt.Sprintf(`{"url":"https://api.github.com/repos/cplieger/animap/releases/1","tag_name":%q,"author":{"login":%q,"type":"Bot"},"assets":[%s]}`, tag, login, strings.Join(assets, ","))
+}
+
+// assetOf is a record's entry for the asset name holding body, uploaded by
+// uploader.
+func assetOf(name, uploader, body string) string {
+	return fmt.Sprintf(`{"name":%q,"state":"uploaded","uploader":{"login":%q,"type":"Bot"},"digest":"sha256:%x"}`, name, uploader, sha256.Sum256([]byte(body)))
+}
 
 func sidecar(body string) string {
 	sum := sha256.Sum256([]byte(body))
@@ -92,74 +118,70 @@ func TestLatestAndFetch(t *testing.T) {
 	if got.Bytes != int64(len(body)) {
 		t.Errorf("Fetch Bytes = %d, want the served body's %d", got.Bytes, len(body))
 	}
-	want := []string{"/cplieger/animap/releases/latest", assetPath + ".sha256", assetPath}
+	want := []string{"/cplieger/animap/releases/latest", "/api/v3" + recordPath, assetPath + ".sha256", assetPath}
 	if strings.Join(f.asked, " ") != strings.Join(want, " ") {
-		t.Errorf("asked %v, want %v: both assets at the tag", f.asked, want)
+		t.Errorf("asked %v, want %v: the record, then both assets at the tag", f.asked, want)
 	}
 }
 
-// Every refused answer is ErrRelease carrying its status: a 302 refused for
-// its Location carries the 302.
-func TestLatestRefuses(t *testing.T) {
+// Latest refuses the release only for its 302: one to anything but a dated
+// release's tag of this repository, a 302 with no Location, or a move it
+// cannot follow, each ErrRelease carrying the answer's *StatusError. Any
+// other status is that plain *StatusError and refuses nothing.
+func TestLatestStatuses(t *testing.T) {
+	status := func(code int) func(string) func(w http.ResponseWriter) {
+		return func(string) func(w http.ResponseWriter) {
+			return func(w http.ResponseWriter) { w.WriteHeader(code) }
+		}
+	}
 	for _, tc := range []struct {
-		name   string
+		want   error
 		latest func(base string) func(w http.ResponseWriter)
+		name   string
 		code   int
 	}{
-		{"a 200", func(string) func(w http.ResponseWriter) {
+		{name: "a 200", latest: func(string) func(w http.ResponseWriter) {
 			return func(w http.ResponseWriter) { _, _ = w.Write([]byte("page")) }
-		}, http.StatusOK},
-		{"a 301", func(base string) func(w http.ResponseWriter) {
+		}, code: http.StatusOK},
+		{name: "a 307 to the tag", latest: func(base string) func(w http.ResponseWriter) {
+			return func(w http.ResponseWriter) {
+				w.Header().Set("Location", base+"/cplieger/animap/releases/tag/"+tag)
+				w.WriteHeader(http.StatusTemporaryRedirect)
+			}
+		}, code: http.StatusTemporaryRedirect},
+		{name: "a 403", latest: status(http.StatusForbidden), code: http.StatusForbidden},
+		{name: "a 404", latest: status(http.StatusNotFound), code: http.StatusNotFound},
+		{name: "a 501", latest: status(http.StatusNotImplemented), code: http.StatusNotImplemented},
+		{name: "a 301 to the tag", want: ErrRelease, latest: func(base string) func(w http.ResponseWriter) {
 			return func(w http.ResponseWriter) {
 				w.Header().Set("Location", base+"/cplieger/animap/releases/tag/"+tag)
 				w.WriteHeader(http.StatusMovedPermanently)
 			}
-		}, http.StatusMovedPermanently},
-		{"a code tag", func(base string) func(w http.ResponseWriter) { return latestAt(base, "mapread/v0.1.0") }, http.StatusFound},
-		{"a tag with a path", func(base string) func(w http.ResponseWriter) { return latestAt(base, tag+"/x") }, http.StatusFound},
-		{"another repository", func(base string) func(w http.ResponseWriter) {
+		}, code: http.StatusMovedPermanently},
+		{name: "a code tag", want: ErrRelease, latest: func(base string) func(w http.ResponseWriter) { return latestAt(base, "mapread/v0.1.0") }, code: http.StatusFound},
+		{name: "a tag with a path", want: ErrRelease, latest: func(base string) func(w http.ResponseWriter) { return latestAt(base, tag+"/x") }, code: http.StatusFound},
+		{name: "another repository", want: ErrRelease, latest: func(base string) func(w http.ResponseWriter) {
 			return func(w http.ResponseWriter) {
 				w.Header().Set("Location", base+"/other/animap/releases/tag/"+tag)
 				w.WriteHeader(http.StatusFound)
 			}
-		}, http.StatusFound},
-		{"another host", func(string) func(w http.ResponseWriter) { return latestAt("https://example.org", tag) }, http.StatusFound},
-		{"no Location", func(string) func(w http.ResponseWriter) {
-			return func(w http.ResponseWriter) { w.WriteHeader(http.StatusFound) }
-		}, http.StatusFound},
-		{"a 404", func(string) func(w http.ResponseWriter) {
-			return func(w http.ResponseWriter) { w.WriteHeader(http.StatusNotFound) }
-		}, http.StatusNotFound},
+		}, code: http.StatusFound},
+		{name: "another host", want: ErrRelease, latest: func(string) func(w http.ResponseWriter) { return latestAt("https://example.org", tag) }, code: http.StatusFound},
+		{name: "no Location", want: ErrRelease, latest: status(http.StatusFound), code: http.StatusFound},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := &release{}
 			src, c := serve(t, f)
 			f.latest = tc.latest(src.Base)
 			rel, err := src.Latest(t.Context(), c)
-			if !errors.Is(err, ErrRelease) {
-				t.Errorf("Latest = %+v, %v; want ErrRelease", rel, err)
+			if err == nil || rel != (Release{}) {
+				t.Errorf("Latest = %+v, %v; want an error", rel, err)
+			}
+			if got := Refusal(err); got != tc.want {
+				t.Errorf("Refusal(%v) = %v, want %v", err, got, tc.want)
 			}
 			if se, ok := errors.AsType[*StatusError](err); !ok || se.Code != tc.code || se.URL != src.Base+"/cplieger/animap/releases/latest" {
 				t.Errorf("Latest error %v: StatusError %+v, %t; want code %d on releases/latest", err, se, ok, tc.code)
-			}
-		})
-	}
-}
-
-func TestLatestLeavesATransientAnswerRetryable(t *testing.T) {
-	for _, status := range []int{
-		http.StatusRequestTimeout, http.StatusTooEarly, http.StatusTooManyRequests,
-		http.StatusInternalServerError, http.StatusServiceUnavailable, 599,
-	} {
-		t.Run(strconv.Itoa(status), func(t *testing.T) {
-			f := &release{latest: func(w http.ResponseWriter) { w.WriteHeader(status) }}
-			src, c := serve(t, f)
-			rel, err := src.Latest(t.Context(), c)
-			if err == nil || errors.Is(err, ErrRelease) || !strings.Contains(err.Error(), "HTTP "+strconv.Itoa(status)) {
-				t.Errorf("Latest = %+v, %v; want a plain error naming HTTP %d, not ErrRelease", rel, err, status)
-			}
-			if se, ok := errors.AsType[*StatusError](err); !ok || se.Code != status {
-				t.Errorf("Latest error %v: StatusError %+v, %t; want code %d", err, se, ok, status)
 			}
 		})
 	}
@@ -213,16 +235,21 @@ func TestFetchRefuses(t *testing.T) {
 	}
 }
 
-// reply is one answer of the network fake.
+// reply is one answer of the network fake; a reply with err fails the
+// round trip with it and sends no response.
 type reply struct {
+	err      error
+	header   http.Header
 	location string
 	body     string
 	status   int
 }
 
-// network answers each URL with its reply and any other with a 404,
-// recording every URL asked. A real transport sets Response.Request;
-// withRequest says whether this one does.
+// network answers each URL with its reply, a release record on
+// api.github.com with the publish workflow's record listing the animap.json
+// its replies serve, and any other with a 404, recording every URL asked. A
+// real transport sets Response.Request; withRequest says whether this one
+// does.
 type network struct {
 	replies     map[string]reply
 	asked       []string
@@ -234,8 +261,19 @@ func (n *network) RoundTrip(r *http.Request) (*http.Response, error) {
 	rp, ok := n.replies[r.URL.String()]
 	if !ok {
 		rp = reply{status: http.StatusNotFound}
+		repo, tg, found := strings.Cut(strings.TrimPrefix(r.URL.Path, "/repos/"), "/releases/tags/")
+		if found && r.URL.Host == "api.github.com" && strings.HasPrefix(r.URL.Path, "/repos/") {
+			rp = reply{status: http.StatusOK, body: recordOf(tg, "github-actions[bot]", n.served("https://github.com/"+repo+"/releases/download/"+tg+"/animap.json"))}
+		}
 	}
-	resp := &http.Response{StatusCode: rp.status, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(rp.body))}
+	if rp.err != nil {
+		return nil, rp.err
+	}
+	header := rp.header.Clone()
+	if header == nil {
+		header = http.Header{}
+	}
+	resp := &http.Response{StatusCode: rp.status, Header: header, Body: io.NopCloser(strings.NewReader(rp.body))}
 	if rp.location != "" {
 		resp.Header.Set("Location", rp.location)
 	}
@@ -245,11 +283,24 @@ func (n *network) RoundTrip(r *http.Request) (*http.Response, error) {
 	return resp, nil
 }
 
+// served is the body the replies give for u after their redirects, "" when
+// none gives one within ten hops.
+func (n *network) served(u string) string {
+	for range 10 {
+		rp := n.replies[u]
+		if rp.location == "" {
+			return rp.body
+		}
+		u = rp.location
+	}
+	return ""
+}
+
 // Every answer to either request: a 200, each status class, a redirect
-// to each kind of target, and a redirect with no Location. A transient
-// status is a plain *StatusError; any other but 200 is ErrRelease, and a
-// refused redirect ErrRedirect, each wrapping the *StatusError of the
-// answer refused, and a refused target is never asked.
+// to each kind of target, and a redirect with no Location. Any answer but
+// 200, an unfollowed redirect included, is a plain *StatusError that
+// refuses nothing; a refused redirect is ErrRedirect wrapping the
+// *StatusError of the redirect, and a refused target is never asked.
 func TestFetchAnswers(t *testing.T) {
 	const (
 		doc    = "https://github.com" + assetPath
@@ -288,7 +339,6 @@ func TestFetchAnswers(t *testing.T) {
 		// at and code are the *StatusError the error carries, none when code is 0.
 		at       string
 		code     int
-		retry    bool
 		notAsked string
 	}
 	rows := []row{
@@ -307,30 +357,29 @@ func TestFetchAnswers(t *testing.T) {
 		{name: "a redirect to http", replies: to(doc, "http://release-assets.githubusercontent.com/a", http.StatusFound), want: ErrRedirect, at: doc, code: http.StatusFound, notAsked: "http://release-assets.githubusercontent.com/a"},
 		{name: "a redirect to ftp", replies: to(doc, "ftp://release-assets.githubusercontent.com/a", http.StatusFound), want: ErrRedirect, at: doc, code: http.StatusFound, notAsked: "ftp://release-assets.githubusercontent.com/a"},
 		{name: "a redirect to gopher", replies: to(doc, "gopher://github.com/a", http.StatusFound), want: ErrRedirect, at: doc, code: http.StatusFound, notAsked: "gopher://github.com/a"},
-		{name: "a redirect with no Location", replies: answer(doc, http.StatusFound), want: ErrRelease, at: doc, code: http.StatusFound},
-		// httpclient's default hop cap is part of Fetch's contract: five hops are followed, the sixth is refused unasked.
-		{name: "a sixth hop on the source's host", replies: hops(6), want: ErrRedirect, at: hop(5), code: http.StatusFound, notAsked: hop(6)},
+		{name: "a redirect with no Location", replies: answer(doc, http.StatusFound), at: doc, code: http.StatusFound},
+		// httpclient's default hop cap is part of Fetch's contract: five hops are followed, and the sixth, a fault of an allowed host, is not asked and refuses nothing.
+		{name: "a sixth hop on the source's host", replies: hops(6), at: hop(5), code: http.StatusFound, notAsked: hop(6)},
 		{name: "five hops on the source's host", replies: hops(5)},
 		{name: "a redirect to a 404", replies: func() map[string]reply {
 			r := to(doc, assets, http.StatusFound)
 			r[assets] = reply{status: http.StatusNotFound}
 			return r
-		}(), want: ErrRelease, at: assets, code: http.StatusNotFound},
+		}(), at: assets, code: http.StatusNotFound},
 		{name: "a redirect to a 503", replies: func() map[string]reply {
 			r := to(doc, assets, http.StatusFound)
 			r[assets] = reply{status: http.StatusServiceUnavailable}
 			return r
-		}(), retry: true, at: assets, code: http.StatusServiceUnavailable},
+		}(), at: assets, code: http.StatusServiceUnavailable},
 	}
 	for name, at := range map[string]string{"sidecar": side, "document": doc} {
-		for _, code := range []int{http.StatusRequestTimeout, http.StatusTooEarly, http.StatusTooManyRequests, http.StatusInternalServerError, http.StatusServiceUnavailable, 599} {
-			rows = append(rows, row{name: name + " " + strconv.Itoa(code), replies: answer(at, code), retry: true, at: at, code: code})
-		}
 		for _, code := range []int{
 			http.StatusNoContent, http.StatusNotModified, http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden,
-			http.StatusNotFound, http.StatusConflict, http.StatusGone, http.StatusUnavailableForLegalReasons,
+			http.StatusNotFound, http.StatusRequestTimeout, http.StatusConflict, http.StatusGone, http.StatusTooEarly,
+			http.StatusTooManyRequests, http.StatusUnavailableForLegalReasons, http.StatusInternalServerError,
+			http.StatusServiceUnavailable, 599,
 		} {
-			rows = append(rows, row{name: name + " " + strconv.Itoa(code), replies: answer(at, code), want: ErrRelease, at: at, code: code})
+			rows = append(rows, row{name: name + " " + strconv.Itoa(code), replies: answer(at, code), at: at, code: code})
 		}
 	}
 	for _, tc := range rows {
@@ -338,16 +387,14 @@ func TestFetchAnswers(t *testing.T) {
 			t.Run(fmt.Sprintf("%s, Response.Request set %t", tc.name, withRequest), func(t *testing.T) {
 				n := &network{replies: tc.replies, withRequest: withRequest}
 				got, err := (Release{Source: Source{Repo: "cplieger/animap"}, Tag: tag}).Fetch(t.Context(), &http.Client{Transport: n}, DefaultLimits())
-				success := tc.want == nil && !tc.retry
+				success := tc.want == nil && tc.code == 0
 				switch {
 				case success && (err != nil || got.Document == nil):
 					t.Errorf("Fetch = %+v, %v; want the document", got, err)
 				case !success && (err == nil || got.Document != nil):
 					t.Errorf("Fetch = %+v, %v; want an error", got, err)
-				case tc.want != nil && !errors.Is(err, tc.want):
-					t.Errorf("Fetch = %v, want %v", err, tc.want)
-				case tc.retry && (errors.Is(err, ErrRelease) || errors.Is(err, ErrRedirect)):
-					t.Errorf("Fetch = %v, want a plain, retryable error", err)
+				case Refusal(err) != tc.want:
+					t.Errorf("Refusal(%v) = %v, want %v", err, Refusal(err), tc.want)
 				}
 				se, has := errors.AsType[*StatusError](err)
 				if has != (tc.code != 0) || has && (se.Code != tc.code || se.URL != tc.at) {
@@ -400,10 +447,9 @@ func TestLatestFollowsAMovedRepository(t *testing.T) {
 }
 
 // Latest follows one move and no other redirect: every other answer is
-// refused as it is without a move, carrying the *StatusError of the answer
-// refused, and a refused target is never asked. net/http itself refuses a
-// redirect whose Location does not parse, so that error is its *url.Error
-// and carries none.
+// judged as it is without a move, a second move or one whose Location does
+// not parse is ErrRelease, each error carries the *StatusError of the
+// answer, and a refused target is never asked.
 func TestLatestRefusesAMove(t *testing.T) {
 	moveTo := func(status int, location string) map[string]reply {
 		return map[string]reply{oldLatest: {status: status, location: location}}
@@ -423,14 +469,12 @@ func TestLatestRefusesAMove(t *testing.T) {
 		at       string
 		notAsked string
 		code     int
-		// urlErr is net/http's refusal of a Location it cannot parse.
-		urlErr bool
 	}{
 		{name: "a second 301", replies: thenAnswer(http.StatusMovedPermanently, thirdLatest), want: ErrRelease, at: movedLatest, code: http.StatusMovedPermanently, notAsked: thirdLatest},
 		{name: "a 308 after the move", replies: thenAnswer(http.StatusPermanentRedirect, thirdLatest), want: ErrRelease, at: movedLatest, code: http.StatusPermanentRedirect, notAsked: thirdLatest},
 		{name: "a tag of the old repository after the move", replies: thenAnswer(http.StatusFound, "https://github.com/cplieger/animap/releases/tag/"+tag), want: ErrRelease, at: movedLatest, code: http.StatusFound},
 		{name: "a code tag after the move", replies: thenAnswer(http.StatusFound, "https://github.com/neworg/animap/releases/tag/mapread/v0.1.0"), want: ErrRelease, at: movedLatest, code: http.StatusFound},
-		{name: "a 404 after the move", replies: thenAnswer(http.StatusNotFound, ""), want: ErrRelease, at: movedLatest, code: http.StatusNotFound},
+		{name: "a 404 after the move", replies: thenAnswer(http.StatusNotFound, ""), at: movedLatest, code: http.StatusNotFound},
 		{name: "a 503 after the move", replies: thenAnswer(http.StatusServiceUnavailable, ""), at: movedLatest, code: http.StatusServiceUnavailable},
 		{name: "a 301 to another host", replies: moveTo(http.StatusMovedPermanently, "https://example.org/neworg/animap/releases/latest"), want: ErrRelease, at: oldLatest, code: http.StatusMovedPermanently, notAsked: "https://example.org/neworg/animap/releases/latest"},
 		{name: "a 301 to http", replies: moveTo(http.StatusMovedPermanently, "http://github.com/neworg/animap/releases/latest"), want: ErrRelease, at: oldLatest, code: http.StatusMovedPermanently, notAsked: "http://github.com/neworg/animap/releases/latest"},
@@ -440,10 +484,10 @@ func TestLatestRefusesAMove(t *testing.T) {
 		{name: "a 301 with a query", replies: moveTo(http.StatusMovedPermanently, movedLatest+"?x=1"), want: ErrRelease, at: oldLatest, code: http.StatusMovedPermanently, notAsked: movedLatest + "?x=1"},
 		{name: "a 301 to three segments", replies: moveTo(http.StatusMovedPermanently, "https://github.com/a/b/c/releases/latest"), want: ErrRelease, at: oldLatest, code: http.StatusMovedPermanently, notAsked: "https://github.com/a/b/c/releases/latest"},
 		{name: "a 301 to an escaped owner", replies: moveTo(http.StatusMovedPermanently, "https://github.com/new%20org/animap/releases/latest"), want: ErrRelease, at: oldLatest, code: http.StatusMovedPermanently, notAsked: "https://github.com/new%20org/animap/releases/latest"},
-		{name: "a 301 with a malformed Location", replies: moveTo(http.StatusMovedPermanently, "https://github.com/%zz"), urlErr: true},
-		{name: "a malformed Location after the move", replies: thenAnswer(http.StatusFound, "https://github.com/%zz"), urlErr: true},
+		{name: "a 301 with a malformed Location", replies: moveTo(http.StatusMovedPermanently, "https://github.com/%zz"), want: ErrRelease, at: oldLatest, code: http.StatusMovedPermanently},
+		{name: "a malformed Location after the move", replies: thenAnswer(http.StatusFound, "https://github.com/%zz"), want: ErrRelease, at: movedLatest, code: http.StatusFound},
 		{name: "a 301 with no Location", replies: moveTo(http.StatusMovedPermanently, ""), want: ErrRelease, at: oldLatest, code: http.StatusMovedPermanently},
-		{name: "a 307", replies: moveTo(http.StatusTemporaryRedirect, movedLatest), want: ErrRelease, at: oldLatest, code: http.StatusTemporaryRedirect, notAsked: movedLatest},
+		{name: "a 307", replies: moveTo(http.StatusTemporaryRedirect, movedLatest), at: oldLatest, code: http.StatusTemporaryRedirect, notAsked: movedLatest},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			n := &network{replies: tc.replies, withRequest: true}
@@ -453,12 +497,8 @@ func TestLatestRefusesAMove(t *testing.T) {
 				t.Errorf("Latest = %+v, %v; want an error", rel, err)
 			case tc.want != nil && !errors.Is(err, tc.want):
 				t.Errorf("Latest = %v, want %v", err, tc.want)
-			case tc.urlErr:
-				if _, ok := errors.AsType[*url.Error](err); !ok || errors.Is(err, ErrRelease) {
-					t.Errorf("Latest = %v, want net/http's *url.Error for the Location", err)
-				}
-			case tc.want == nil && errors.Is(err, ErrRelease):
-				t.Errorf("Latest = %v, want a plain, retryable error", err)
+			case tc.want == nil && Refusal(err) != nil:
+				t.Errorf("Latest = %v, want an error that refuses nothing", err)
 			}
 			if se, ok := errors.AsType[*StatusError](err); ok != (tc.code != 0) || ok && (se.Code != tc.code || se.URL != tc.at) {
 				t.Errorf("Latest error %v: StatusError %+v, %t; want HTTP %d from %s", err, se, ok, tc.code, tc.at)
@@ -471,14 +511,19 @@ func TestLatestRefusesAMove(t *testing.T) {
 }
 
 // The release Latest returns across a move downloads from the new name,
-// and a release still naming the old one follows GitHub's 301 there.
+// and a release still naming the old one follows GitHub's 301s there: the
+// API's to the repository's id, the assets' to the new name.
 func TestFetchFromAMovedRepository(t *testing.T) {
 	const (
-		oldDoc = "https://github.com" + assetPath
-		newDoc = "https://github.com/neworg/animap/releases/download/" + tag + "/animap.json"
+		oldDoc    = "https://github.com" + assetPath
+		newDoc    = "https://github.com/neworg/animap/releases/download/" + tag + "/animap.json"
+		newRecord = "https://api.github.com/repos/neworg/animap/releases/tags/" + tag
+		idRecord  = "https://api.github.com/repositories/1/releases/tags/" + tag
 	)
 	body := encodeSample(t)
 	replies := map[string]reply{
+		recordURL:          {status: http.StatusMovedPermanently, location: idRecord},
+		idRecord:           {status: http.StatusOK, body: recordOf(tag, "github-actions[bot]", body)},
 		oldLatest:          {status: http.StatusMovedPermanently, location: movedLatest},
 		movedLatest:        {status: http.StatusFound, location: movedTag},
 		oldDoc + ".sha256": {status: http.StatusMovedPermanently, location: newDoc + ".sha256"},
@@ -496,7 +541,7 @@ func TestFetchFromAMovedRepository(t *testing.T) {
 		if got, err := rel.Fetch(t.Context(), c, DefaultLimits()); err != nil || got.Document == nil {
 			t.Errorf("Fetch = %+v, %v; want the document", got, err)
 		}
-		if want := []string{oldLatest, movedLatest, newDoc + ".sha256", newDoc}; !slices.Equal(n.asked, want) {
+		if want := []string{oldLatest, movedLatest, newRecord, newDoc + ".sha256", newDoc}; !slices.Equal(n.asked, want) {
 			t.Errorf("asked %v, want %v", n.asked, want)
 		}
 	})
@@ -506,7 +551,7 @@ func TestFetchFromAMovedRepository(t *testing.T) {
 		if got, err := rel.Fetch(t.Context(), &http.Client{Transport: n}, DefaultLimits()); err != nil || got.Document == nil {
 			t.Errorf("Fetch = %+v, %v; want the document", got, err)
 		}
-		if want := []string{oldDoc + ".sha256", newDoc + ".sha256", oldDoc, newDoc}; !slices.Equal(n.asked, want) {
+		if want := []string{recordURL, idRecord, oldDoc + ".sha256", newDoc + ".sha256", oldDoc, newDoc}; !slices.Equal(n.asked, want) {
 			t.Errorf("asked %v, want %v", n.asked, want)
 		}
 	})
@@ -606,4 +651,60 @@ func TestFetchDocumentCap(t *testing.T) {
 			t.Errorf("Fetch of a body cut at the cap = %v, want the failed read (io.ErrUnexpectedEOF)", err)
 		}
 	})
+}
+
+// A transfer that fails, with no response or with a body cut after its
+// headers, keeps its cause, carries no *StatusError and refuses nothing.
+func TestFetchFailedTransfer(t *testing.T) {
+	const doc = "https://github.com" + assetPath
+	body := encodeSample(t)
+	errDown := errors.New("connection reset")
+	for _, at := range []string{recordURL, doc + ".sha256", doc} {
+		t.Run("no response for "+at, func(t *testing.T) {
+			n := &network{replies: map[string]reply{doc + ".sha256": {status: http.StatusOK, body: sidecar(body)}, doc: {status: http.StatusOK, body: body}}}
+			n.replies[at] = reply{err: errDown}
+			_, err := (Release{Source: Source{Repo: "cplieger/animap"}, Tag: tag}).Fetch(t.Context(), &http.Client{Transport: n}, DefaultLimits())
+			if !errors.Is(err, errDown) || Refusal(err) != nil {
+				t.Errorf("Fetch = %v, want the transport's error and no refusal", err)
+			}
+			if se, ok := errors.AsType[*StatusError](err); ok {
+				t.Errorf("Fetch error %v carries %+v, want no StatusError", err, se)
+			}
+		})
+	}
+	for _, path := range []string{"/api/v3" + recordPath, assetPath + ".sha256", assetPath} {
+		t.Run("a body cut at "+path, func(t *testing.T) {
+			f := &release{assets: map[string]string{assetPath: body, assetPath + ".sha256": sidecar(body)}, cut: map[string]int{path: 10}}
+			src, c := serve(t, f)
+			_, err := (Release{Source: src, Tag: tag}).Fetch(t.Context(), c, DefaultLimits())
+			if !errors.Is(err, io.ErrUnexpectedEOF) || Refusal(err) != nil {
+				t.Errorf("Fetch = %v, want io.ErrUnexpectedEOF and no refusal", err)
+			}
+			if se, ok := errors.AsType[*StatusError](err); ok {
+				t.Errorf("Fetch error %v carries %+v, want no StatusError", err, se)
+			}
+		})
+	}
+}
+
+// An asset published cut short, with a sidecar of the cut bytes, passes
+// the checksum and fails to decode as a plain error.
+func TestFetchTruncatedAssetWithItsSidecar(t *testing.T) {
+	body := encodeSample(t)
+	for name, cut := range map[string]string{
+		"after version": body[:strings.Index(body, `"version":2`)+len(`"version":2`)],
+		"halfway":       body[:len(body)/2],
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := &release{assets: map[string]string{assetPath: cut, assetPath + ".sha256": sidecar(cut)}}
+			src, c := serve(t, f)
+			got, err := (Release{Source: src, Tag: tag}).Fetch(t.Context(), c, DefaultLimits())
+			if err == nil || got.Document != nil || Refusal(err) != nil {
+				t.Errorf("Fetch = %+v, %v; want a plain decode error", got, err)
+			}
+			if se, ok := errors.AsType[*StatusError](err); ok {
+				t.Errorf("Fetch error %v carries %+v, want no StatusError", err, se)
+			}
+		})
+	}
 }

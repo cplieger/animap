@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -13,6 +14,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/cplieger/go/httpclient/v2"
 )
@@ -41,43 +43,122 @@ type Fetched struct {
 	SHA256 [32]byte
 }
 
-// StatusError is the status of every answer Latest or Fetch refuses for its
-// status or its redirect; a 200 refused for its body carries none, and nor
-// does a redirect whose Location net/http cannot parse, which fails inside
-// net/http as its *url.Error.
+// StatusError is an answer Latest or Fetch did not take for its status: any
+// but 200, or a redirect they did not follow. Alone it refuses nothing (see
+// Refusal); ErrRelease or ErrRedirect wraps one when the answer judges the
+// release. A 200 refused for its body carries none, and nor does a failed
+// transfer. URL is the answering URL with no userinfo, query or fragment.
 type StatusError struct {
-	URL  string
-	Code int
+	URL         string
+	Code        int
+	hint        time.Duration
+	rateLimited bool
+}
+
+var (
+	_ httpclient.Transient      = (*StatusError)(nil)
+	_ httpclient.RetryAfterHint = (*StatusError)(nil)
+)
+
+// newStatusError is resp's status as at's answer. Its rate-limit marks are
+// read here, once, because X-RateLimit-Reset counts from the answer.
+func newStatusError(at string, resp *http.Response) *StatusError {
+	se := &StatusError{URL: redact(at), Code: resp.StatusCode}
+	retry := httpclient.ParseRetryAfter(resp.Header.Get("Retry-After"))
+	se.rateLimited = se.Code == http.StatusTooManyRequests || se.Code == http.StatusForbidden &&
+		(retry > 0 || strings.TrimSpace(resp.Header.Get("X-RateLimit-Remaining")) == "0")
+	if se.rateLimited {
+		se.hint = retry
+		if se.hint == 0 {
+			se.hint = untilReset(resp.Header.Get("X-RateLimit-Reset"))
+		}
+	}
+	return se
+}
+
+// untilReset is the wait until v, a Unix second, within [0, RetryAfterCap];
+// zero when v is not one.
+func untilReset(v string) time.Duration {
+	sec, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64)
+	if err != nil {
+		return 0
+	}
+	return min(max(time.Until(time.Unix(sec, 0)), 0), httpclient.RetryAfterCap)
+}
+
+// redact is raw with only its scheme, host and path: a caller's Base or a
+// peer's Location may carry userinfo, and GitHub's asset redirects carry a
+// signed query.
+func redact(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "[unparseable url]"
+	}
+	return (&url.URL{Scheme: u.Scheme, Host: u.Host, Path: u.Path, RawPath: u.RawPath}).String()
 }
 
 func (e *StatusError) Error() string {
 	return e.URL + " answered HTTP " + strconv.Itoa(e.Code)
 }
 
+// IsTransient reports whether the same request may succeed soon: a 408, or
+// a 5xx other than 501, 505, 506, 508, 510 and 511, which repeat their
+// answer. A 429 is not: it is RateLimited.
+func (e *StatusError) IsTransient() bool {
+	return e.Code != http.StatusTooManyRequests && httpclient.IsRetryableStatus(e.Code)
+}
+
+// RateLimited reports a rate limit: a 429, or a 403 carrying Retry-After or
+// X-RateLimit-Remaining 0, as GitHub marks one. It is neither transient nor
+// a refusal.
+func (e *StatusError) RateLimited() bool {
+	return e.rateLimited || e.Code == http.StatusTooManyRequests
+}
+
+// RetryAfterHint is how long a rate limit asks to wait: Retry-After, else
+// until X-RateLimit-Reset, at most 60 seconds (httpclient.RetryAfterCap).
+// It is zero for an answer that is not RateLimited or names no usable time.
+func (e *StatusError) RetryAfterHint() time.Duration { return e.hint }
+
 var (
 	segmentRE = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
 	tagRE     = regexp.MustCompile(`^v\d{4}\.\d{2}\.\d{2}(\.\d{4})?$`)
 	// sidecarRE is sha256sum's line for the asset.
 	sidecarRE = regexp.MustCompile(`^([0-9a-f]{64}) {2}animap\.json\n?$`)
+	// digestRE is the form GitHub's record gives an asset's digest.
+	digestRE = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 )
 
 // assetHosts serve release assets after github.com redirects a download.
 var assetHosts = []string{"release-assets.githubusercontent.com", "objects.githubusercontent.com"}
 
-const maxSidecarBytes = 1 << 10
+const (
+	maxSidecarBytes = 1 << 10
+	maxRecordBytes  = 1 << 20
+)
+
+// publisher is the author and asset uploader GitHub's API reports for a
+// release a workflow's GITHUB_TOKEN creates and uploads to. A login decides
+// alone: an account login holds only letters, digits and hyphens, and the
+// github-actions app is GitHub's.
+const publisher = "github-actions[bot]"
+
+// apiHeader asks for the REST API's JSON at the version the release record
+// was read from (https://docs.github.com/en/rest/about-the-rest-api/api-versions).
+var apiHeader = http.Header{"Accept": {"application/vnd.github+json"}, "X-Github-Api-Version": {"2022-11-28"}}
 
 func (s Source) base() (*url.URL, error) {
 	b := s.Base
 	if b == "" {
 		b = "https://github.com"
 	}
+	// The text quotes nothing of Base, which may carry a credential, and
+	// wraps no url.Parse error, whose text holds the input.
 	u, err := url.Parse(strings.TrimSuffix(b, "/"))
 	switch {
-	case err != nil:
-		return nil, fmt.Errorf("mapread: base %q: %w", s.Base, err)
-	case u.Scheme != "https" || u.Host == "" || u.User != nil || u.Path != "" ||
+	case err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.Path != "" ||
 		u.RawQuery != "" || u.ForceQuery || u.Fragment != "":
-		return nil, fmt.Errorf("mapread: base %q is not an https origin", s.Base)
+		return nil, errors.New("mapread: Source.Base is not an https origin")
 	case !validRepo(s.Repo):
 		return nil, fmt.Errorf("mapread: repository %q is not owner/name", s.Repo)
 	}
@@ -97,10 +178,10 @@ func repoSegment(s string) bool {
 // answers releases/latest with a 302 to the tag's page. A transferred or
 // renamed repository answers with a 301 or 308 to its new releases/latest
 // on the same host; Latest follows one and returns a Release whose Source
-// names the new repository. An HTTP 408, 425, 429 or 5xx answer is a plain
-// *StatusError a caller can retry; any other, a 302 to anything but a dated
-// data release's tag or a second move included, is ErrRelease wrapping
-// one. c must not be nil; its CheckRedirect is not used.
+// names the new repository. A 302 to anything but a dated data release's
+// tag, a move it cannot follow and a second move are ErrRelease wrapping the
+// answer's *StatusError; any other status is that plain *StatusError. c must
+// not be nil; its CheckRedirect is not used.
 func (s Source) Latest(ctx context.Context, c *http.Client) (Release, error) {
 	if c == nil {
 		return Release{}, errors.New("mapread: Latest needs an HTTP client")
@@ -116,36 +197,43 @@ func (s Source) Latest(ctx context.Context, c *http.Client) (Release, error) {
 	if err != nil {
 		return Release{}, err
 	}
-	if a.code == http.StatusMovedPermanently || a.code == http.StatusPermanentRedirect {
-		if s.Repo, err = moved(base, latest, a); err != nil {
+	if isMove(a.se.Code) {
+		if s.Repo, err = moved(base, a); err != nil {
 			return Release{}, err
 		}
 		latest = base.String() + "/" + s.Repo + "/releases/latest"
 		if a, err = ask(ctx, &nc, latest); err != nil {
 			return Release{}, err
 		}
+		if isMove(a.se.Code) {
+			return Release{}, fmt.Errorf("%w: latest release moved twice: %w", ErrRelease, a.se)
+		}
 	}
-	if a.code != http.StatusFound {
-		return Release{}, statusError(latest, a.code)
+	if a.se.Code != http.StatusFound {
+		return Release{}, a.se
 	}
-	loc, se, err := location(latest, a)
+	loc, err := location(a)
 	if err != nil {
 		return Release{}, err
 	}
 	prefix := base.String() + "/" + s.Repo + "/releases/tag/"
 	tag, ok := strings.CutPrefix(loc, prefix)
 	if !ok || !tagRE.MatchString(tag) {
-		return Release{}, fmt.Errorf("%w: latest release points at %q, not %s<vYYYY.MM.DD>: %w", ErrRelease, loc, prefix, se)
+		return Release{}, fmt.Errorf("%w: latest release points at %q, not %s<vYYYY.MM.DD>: %w", ErrRelease, redact(loc), prefix, a.se)
 	}
 	return Release{Source: s, Tag: tag}, nil
+}
+
+func isMove(code int) bool {
+	return code == http.StatusMovedPermanently || code == http.StatusPermanentRedirect
 }
 
 // answer is a response with its body closed: its status, and its Location
 // resolved or the reason it has none.
 type answer struct {
+	se     *StatusError
 	locErr error
 	loc    string
-	code   int
 }
 
 // ask requests u through c, which follows no redirect.
@@ -154,14 +242,17 @@ func ask(ctx context.Context, c *http.Client, u string) (answer, error) {
 	if err != nil {
 		return answer{}, err
 	}
-	resp, err := c.Do(req)
+	resp, err := do(*c, req)
+	if bl, ok := errors.AsType[*locationError](err); ok {
+		return answer{se: newStatusError(u, bl.resp), locErr: bl}, nil
+	}
 	if err != nil {
 		return answer{}, fmt.Errorf("mapread: latest release: %w", err)
 	}
 	_ = resp.Body.Close()
 	// Location resolves against resp.Request, which a RoundTripper need not set.
 	resp.Request = req
-	a := answer{code: resp.StatusCode}
+	a := answer{se: newStatusError(u, resp)}
 	if loc, err := resp.Location(); err != nil {
 		a.locErr = err
 	} else {
@@ -170,11 +261,11 @@ func ask(ctx context.Context, c *http.Client, u string) (answer, error) {
 	return a, nil
 }
 
-// moved is the owner/name a 301 or 308 from latest moves the repository
-// to, on base's host
+// moved is the owner/name a 301 or 308 moves the repository to, on base's
+// host
 // (https://docs.github.com/en/repositories/creating-and-managing-repositories/transferring-a-repository).
-func moved(base *url.URL, latest string, a answer) (string, error) {
-	loc, se, err := location(latest, a)
+func moved(base *url.URL, a answer) (string, error) {
+	loc, err := location(a)
 	if err != nil {
 		return "", err
 	}
@@ -183,29 +274,27 @@ func moved(base *url.URL, latest string, a answer) (string, error) {
 		repo, ok = strings.CutSuffix(repo, "/releases/latest")
 	}
 	if !ok || !validRepo(repo) {
-		return "", fmt.Errorf("%w: latest release moved to %q, not %s/<owner>/<name>/releases/latest: %w", ErrRelease, loc, base, se)
+		return "", fmt.Errorf("%w: latest release moved to %q, not %s/<owner>/<name>/releases/latest: %w", ErrRelease, redact(loc), base, a.se)
 	}
 	return repo, nil
 }
 
-// location is the Location of a, latest's answer, and the *StatusError a
-// refusal of it carries.
-func location(latest string, a answer) (string, *StatusError, error) {
-	se := &StatusError{URL: latest, Code: a.code}
+// location is a's Location; an answer with none is ErrRelease.
+func location(a answer) (string, error) {
 	if a.locErr != nil {
-		return "", nil, fmt.Errorf("%w: latest release: %w: %w", ErrRelease, a.locErr, se)
+		return "", fmt.Errorf("%w: latest release: %w: %w", ErrRelease, a.locErr, a.se)
 	}
-	return a.loc, se, nil
+	return a.loc, nil
 }
 
-// Fetch downloads r's animap.json and its .sha256 sidecar, both at r.Tag,
-// checks the body against the sidecar and decodes it under lim. Redirects
-// are followed only over HTTPS to the Source's host and GitHub's asset
-// hosts; another is ErrRedirect wrapping the redirect's *StatusError. An
-// HTTP 408, 425, 429 or 5xx answer is a plain, retryable *StatusError; any
-// other but 200 is ErrRelease wrapping one. A mismatch or malformed sidecar
-// is ErrChecksum, a body over lim.MaxDocumentBytes ErrTooLarge. c must not
-// be nil; its CheckRedirect is not used.
+// Fetch reads r's GitHub release record, its animap.json and .sha256 sidecar,
+// and decodes the verified body under lim; c must not be nil, and its
+// CheckRedirect is unused. ErrProvenance refuses a record not showing
+// github-actions[bot] made the release and both assets or giving animap.json
+// no sha256 digest, and a body that digest does not name; ErrRelease an
+// undated tag, another release's record or one over 1 MiB; ErrChecksum a bad
+// sidecar; ErrTooLarge a body over lim.MaxDocumentBytes; ErrRedirect a redirect
+// off HTTPS or its hosts; Decode its refusals. Nothing else refuses a release.
 func (r Release) Fetch(ctx context.Context, c *http.Client, lim Limits) (Fetched, error) {
 	if c == nil {
 		return Fetched{}, errors.New("mapread: Fetch needs an HTTP client")
@@ -217,10 +306,14 @@ func (r Release) Fetch(ctx context.Context, c *http.Client, lim Limits) (Fetched
 	if !tagRE.MatchString(r.Tag) {
 		return Fetched{}, fmt.Errorf("%w: tag %q is not a dated data release", ErrRelease, r.Tag)
 	}
+	digest, err := r.provenance(ctx, *c, base)
+	if err != nil {
+		return Fetched{}, err
+	}
 	lim = lim.orDefault()
-	policy := redirects(base.Hostname())
+	policy := redirects(append([]string{base.Hostname()}, assetHosts...))
 	asset := base.String() + "/" + r.Source.Repo + "/releases/download/" + r.Tag + "/animap.json"
-	side, err := get(ctx, *c, policy, asset+".sha256", maxSidecarBytes, ErrChecksum)
+	side, err := get(ctx, *c, policy, asset+".sha256", nil, maxSidecarBytes, ErrChecksum)
 	if err != nil {
 		return Fetched{}, err
 	}
@@ -228,47 +321,98 @@ func (r Release) Fetch(ctx context.Context, c *http.Client, lim Limits) (Fetched
 	if m == nil {
 		return Fetched{}, fmt.Errorf("%w: %s.sha256 is not one sha256sum line for animap.json", ErrChecksum, r.Tag)
 	}
-	var want [32]byte
-	if _, hexErr := hex.Decode(want[:], m[1]); hexErr != nil {
-		return Fetched{}, fmt.Errorf("%w: %w", ErrChecksum, hexErr)
-	}
-	body, err := get(ctx, *c, policy, asset, lim.MaxDocumentBytes, ErrTooLarge)
+	body, err := get(ctx, *c, policy, asset, nil, lim.MaxDocumentBytes, ErrTooLarge)
 	if err != nil {
 		return Fetched{}, err
 	}
-	if sha256.Sum256(body) != want {
+	sum := sha256.Sum256(body)
+	if hex.EncodeToString(sum[:]) != string(m[1]) {
 		return Fetched{}, fmt.Errorf("%w: %s animap.json does not match its sidecar", ErrChecksum, r.Tag)
+	}
+	if digest != "sha256:"+string(m[1]) {
+		return Fetched{}, fmt.Errorf("%w: %s animap.json is not the body its release record's digest names", ErrProvenance, r.Tag)
 	}
 	doc, err := Decode(bytes.NewReader(body), lim)
 	if err != nil {
 		return Fetched{}, err
 	}
-	return Fetched{Document: doc, Bytes: int64(len(body)), SHA256: want}, nil
+	return Fetched{Document: doc, Bytes: int64(len(body)), SHA256: sum}, nil
 }
 
-// transient reports a status that says nothing about the release: a
-// timeout, a rate limit or a server failure (RFC 9110 §15.5.9, §15.6;
-// RFC 8470 §5.2; RFC 6585 §4).
-func transient(status int) bool {
-	switch status {
-	case http.StatusRequestTimeout, http.StatusTooEarly, http.StatusTooManyRequests:
-		return true
+// releaseAsset is one asset a release record lists.
+type releaseAsset struct {
+	Uploader struct {
+		Login string `json:"login"`
+	} `json:"uploader"`
+	Name   string `json:"name"`
+	Digest string `json:"digest"`
+}
+
+// provenance is the digest r's record gives its animap.json, once the record
+// names r.Tag, and publisher as the release's author and as the uploader of
+// animap.json and its sidecar, each listed once. It reads the record from
+// api.github.com for github.com, else from GitHub Enterprise Server's /api/v3
+// on base, following redirects on that host only
+// (https://docs.github.com/en/rest/releases/releases#get-a-release-by-tag-name).
+func (r Release) provenance(ctx context.Context, c http.Client, base *url.URL) (string, error) {
+	api := base.JoinPath("api", "v3")
+	if base.Host == "github.com" {
+		api = &url.URL{Scheme: "https", Host: "api.github.com"}
 	}
-	return status >= 500 && status <= 599
-}
-
-// statusError is u's answer code as an error: a *StatusError, wrapped in
-// ErrRelease unless the status is transient.
-func statusError(u string, code int) error {
-	se := &StatusError{URL: u, Code: code}
-	if transient(code) {
-		return se
+	u := api.String() + "/repos/" + r.Source.Repo + "/releases/tags/" + r.Tag
+	body, err := get(ctx, c, redirects([]string{api.Hostname()}), u, apiHeader, maxRecordBytes, ErrRelease)
+	if err != nil {
+		return "", err
 	}
-	return fmt.Errorf("%w: %w", ErrRelease, se)
+	var rec struct {
+		TagName string `json:"tag_name"`
+		Author  struct {
+			Login string `json:"login"`
+		} `json:"author"`
+		Assets []releaseAsset `json:"assets"`
+	}
+	// A body that does not decode may be one cut at a clean EOF, so it judges
+	// nothing.
+	if err := json.Unmarshal(body, &rec); err != nil {
+		return "", fmt.Errorf("mapread: %s's release record: %w", r.Tag, err)
+	}
+	if rec.TagName != r.Tag {
+		return "", fmt.Errorf("%w: %s's release record names tag %.64q", ErrRelease, r.Tag, rec.TagName)
+	}
+	if rec.Author.Login != publisher {
+		return "", fmt.Errorf("%w: %s was created by %.64q", ErrProvenance, r.Tag, rec.Author.Login)
+	}
+	return uploaded(r.Tag, rec.Assets)
 }
 
-func redirects(baseHost string) func(*http.Request, []*http.Request) error {
-	policy := httpclient.RedirectPolicy(httpclient.WithAllowedHosts(append([]string{baseHost}, assetHosts...)...))
+// uploaded is the sha256 digest of the one animap.json in assets, once it and
+// the one sidecar there were uploaded by publisher.
+func uploaded(tag string, assets []releaseAsset) (string, error) {
+	var digest string
+	listed := map[string]int{}
+	for _, a := range assets {
+		if a.Name != "animap.json" && a.Name != "animap.json.sha256" {
+			continue
+		}
+		listed[a.Name]++
+		if a.Uploader.Login != publisher {
+			return "", fmt.Errorf("%w: %s's %s was uploaded by %.64q", ErrProvenance, tag, a.Name, a.Uploader.Login)
+		}
+		if a.Name == "animap.json" {
+			digest = a.Digest
+		}
+	}
+	if listed["animap.json"] != 1 || listed["animap.json.sha256"] != 1 {
+		return "", fmt.Errorf("%w: %s's release record does not list animap.json and its sidecar once each", ErrProvenance, tag)
+	}
+	if !digestRE.MatchString(digest) {
+		return "", fmt.Errorf("%w: %s's release record gives animap.json no sha256 digest", ErrProvenance, tag)
+	}
+	return digest, nil
+}
+
+func redirects(hosts []string) func(*http.Request, []*http.Request) error {
+	policy := httpclient.RedirectPolicy(httpclient.WithAllowedHosts(hosts...))
 	return func(req *http.Request, via []*http.Request) error {
 		// httpclient refuses only the https-to-http downgrade, and a caller's
 		// transport may serve another scheme.
@@ -276,20 +420,26 @@ func redirects(baseHost string) func(*http.Request, []*http.Request) error {
 		if strings.EqualFold(req.URL.Scheme, "https") {
 			err = policy(req, via)
 		}
-		if err != nil {
-			// req.Response is the redirect that asked for req; via's last
-			// request received it. A RoundTripper need not set Response.Request.
-			se := &StatusError{URL: via[len(via)-1].URL.String(), Code: req.Response.StatusCode}
-			return fmt.Errorf("%w: %w: %w", ErrRedirect, err, se)
+		if err == nil {
+			return nil
 		}
-		return nil
+		// req.Response is the redirect that asked for req; via's last request
+		// received it. A RoundTripper need not set Response.Request.
+		se := newStatusError(via[len(via)-1].URL.String(), req.Response)
+		// A chain past the hop cap is a server's loop, not a verdict on the
+		// release.
+		if rr, ok := errors.AsType[*httpclient.RedirectRefusedError](err); ok && rr.Reason == httpclient.RedirectTooMany {
+			return fmt.Errorf("%w: %w", err, se)
+		}
+		return fmt.Errorf("%w: %w: %w", ErrRedirect, err, se)
 	}
 }
 
-// get reads one asset of at most limit bytes through c under policy,
-// refusing a longer one with over. Any answer but 200, a 3xx the client did
-// not follow included, is a statusError of the URL that gave it.
-func get(ctx context.Context, c http.Client, policy func(*http.Request, []*http.Request) error, u string, limit int64, over error) ([]byte, error) {
+// get reads one body of at most limit bytes through c under policy, asked
+// with header, refusing a longer one with over. Any answer but 200, a 3xx
+// the client did not follow included, is the *StatusError of the URL that
+// gave it.
+func get(ctx context.Context, c http.Client, policy func(*http.Request, []*http.Request) error, u string, header http.Header, limit int64, over error) ([]byte, error) {
 	// at is the last URL the policy let the client follow, which is the one
 	// that answered: Response.Request may be unset.
 	at := u
@@ -304,13 +454,19 @@ func get(ctx context.Context, c http.Client, policy func(*http.Request, []*http.
 	if err != nil {
 		return nil, err
 	}
-	resp, err := c.Do(req)
+	if header != nil {
+		req.Header = header.Clone()
+	}
+	resp, err := do(c, req)
+	if bl, ok := errors.AsType[*locationError](err); ok {
+		return nil, newStatusError(at, bl.resp)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("mapread: %s: %w", u, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return nil, statusError(at, resp.StatusCode)
+		return nil, newStatusError(at, resp)
 	}
 	lr := &io.LimitedReader{R: resp.Body, N: limit}
 	body, err := io.ReadAll(lr)
@@ -329,3 +485,44 @@ func get(ctx context.Context, c http.Client, policy func(*http.Request, []*http.
 	}
 	return body, nil
 }
+
+// do sends req through c with its transport behind locationGuard, and
+// redacts the URL net/http's *url.Error names (net/http quotes a refused
+// redirect's Location there).
+func do(c http.Client, req *http.Request) (*http.Response, error) {
+	c.Transport = locationGuard{rt: c.Transport}
+	resp, err := c.Do(req)
+	if ue, ok := errors.AsType[*url.Error](err); ok {
+		ue.URL = redact(ue.URL)
+	}
+	return resp, err
+}
+
+// locationGuard answers a 3xx whose Location does not parse with
+// *locationError, before net/http parses it and quotes it raw in its error
+// (net/http client.go, Client.do). A nil rt is http.DefaultTransport.
+type locationGuard struct{ rt http.RoundTripper }
+
+func (g locationGuard) RoundTrip(req *http.Request) (*http.Response, error) {
+	rt := g.rt
+	if rt == nil {
+		rt = http.DefaultTransport
+	}
+	resp, err := rt.RoundTrip(req)
+	if err != nil || resp.StatusCode < 300 || resp.StatusCode > 399 {
+		return resp, err
+	}
+	if loc := resp.Header.Get("Location"); loc != "" {
+		if _, perr := req.URL.Parse(loc); perr != nil {
+			_ = resp.Body.Close()
+			return nil, &locationError{resp: resp}
+		}
+	}
+	return resp, nil
+}
+
+// locationError is a 3xx whose Location does not parse; resp is that answer,
+// its body closed.
+type locationError struct{ resp *http.Response }
+
+func (*locationError) Error() string { return "redirect Location does not parse" }

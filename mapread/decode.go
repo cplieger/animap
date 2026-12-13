@@ -70,8 +70,9 @@ func (l Limits) orDefault() Limits {
 }
 
 // Errors Decode, Source.Latest and Release.Fetch return, matched with
-// errors.Is. An empty body, a truncated one and a failed read are plain
-// wrapped errors, so a caller can treat them as transient; these are not.
+// errors.Is. Each refuses the release or its document; Refusal reports
+// which. An empty or truncated body, a failed read and a failed HTTP status
+// match none of them.
 var (
 	ErrVersion     = errors.New("mapread: unsupported version")
 	ErrNotDocument = errors.New("mapread: not an animap document")
@@ -80,6 +81,7 @@ var (
 	ErrChecksum    = errors.New("mapread: checksum mismatch")
 	ErrRelease     = errors.New("mapread: unexpected release answer")
 	ErrRedirect    = errors.New("mapread: redirect refused")
+	ErrProvenance  = errors.New("mapread: release not made by the publish workflow")
 )
 
 // VersionError is a document of another version; it matches ErrVersion.
@@ -257,9 +259,6 @@ func (d *decoder) document() (*Document, error) {
 	if err := d.members(doc); err != nil {
 		return nil, err
 	}
-	if err := d.dec.Close(); err != nil {
-		return nil, d.stream("document end", err)
-	}
 	if err := d.dec.End(); err != nil {
 		return nil, d.stream("after the document", err)
 	}
@@ -297,6 +296,15 @@ func (d *decoder) members(doc *Document) error {
 			return err
 		}
 	}
+	return d.finish(got)
+}
+
+// finish reads the closing brace, then refuses a document holding got of
+// documentMembers when that is not all of them.
+func (d *decoder) finish(got int) error {
+	if err := d.close(); err != nil {
+		return err
+	}
 	if got < len(documentMembers) {
 		return fmt.Errorf("%w: a member of %v is missing", ErrNotDocument, documentMembers)
 	}
@@ -328,9 +336,22 @@ func indexOf(list []string, s string) int {
 	return -1
 }
 
+// close reads the document's closing brace. A caller runs it before
+// judging the members it read: built with GOEXPERIMENT=nojsonv2,
+// encoding/json's More answers false at a cut or failed stream too.
+func (d *decoder) close() error {
+	if err := d.dec.Close(); err != nil {
+		return d.stream("document end", err)
+	}
+	return nil
+}
+
 // version reads the first member, which must be version.
 func (d *decoder) version(doc *Document) error {
 	if !d.dec.More() {
+		if err := d.close(); err != nil {
+			return err
+		}
 		return fmt.Errorf("%w: document is empty", ErrNotDocument)
 	}
 	key, err := d.dec.Key()

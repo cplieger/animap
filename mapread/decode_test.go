@@ -351,33 +351,61 @@ func TestIntOf(t *testing.T) {
 
 // An empty, truncated or unreadable body matches no sentinel, so a caller
 // can retry it.
-func TestDecodeTransientFailures(t *testing.T) {
+// Decode's class depends on whether the stream is whole: a body cut or
+// failing anywhere is a plain error, a complete body of the wrong shape a
+// refusal.
+func TestDecodeErrorClasses(t *testing.T) {
 	good := encodeSample(t)
-	midNotice := good[:strings.Index(good, `"notice":"`)+len(`"notice":"`)]
-	for name, r := range map[string]io.Reader{
-		"empty":              strings.NewReader(""),
-		"truncated":          strings.NewReader(good[:len(good)/2]),
-		"truncated early":    strings.NewReader(`{"version":2,"generated_at":"2026-10-05T00:00:00Z"`),
-		"truncated mid-rune": iotest.OneByteReader(strings.NewReader(midNotice + "\xe7\xbf")),
-		"a read error":       io.MultiReader(strings.NewReader(good[:100]), iotest.ErrReader(io.ErrClosedPipe)),
+	cutAfter := func(s string) string { return good[:strings.Index(good, s)+len(s)] }
+	failing := func(s string) io.Reader {
+		return io.MultiReader(strings.NewReader(s), iotest.ErrReader(io.ErrClosedPipe))
+	}
+	for _, tc := range []struct {
+		r    io.Reader
+		want error
+		name string
+		lim  Limits
+	}{
+		{name: "empty", r: strings.NewReader("")},
+		{name: "an open brace", r: strings.NewReader("{")},
+		{name: "an open brace and a space", r: strings.NewReader("{ ")},
+		{name: "a cut after version", r: strings.NewReader(`{"version":2`)},
+		{name: "a cut after version's comma", r: strings.NewReader(`{"version":2,`)},
+		{name: "a cut after sources", r: strings.NewReader(cutAfter(`"sources"`))},
+		{name: "a cut halfway", r: strings.NewReader(good[:len(good)/2])},
+		{name: "a cut mid-rune", r: iotest.OneByteReader(strings.NewReader(cutAfter(`"notice":"`) + "\xe7\xbf"))},
+		{name: "a read error after the brace", r: failing("{")},
+		{name: "a read error after version", r: failing(`{"version":2`)},
+		{name: "a read error mid-document", r: failing(good[:100])},
+		{name: "a read error after the document", r: failing(good)},
+		{name: "an empty object", r: strings.NewReader("{}"), want: ErrNotDocument},
+		{name: "version alone", r: strings.NewReader(`{"version":2}`), want: ErrNotDocument},
+		{name: "no entries", r: strings.NewReader(good[:strings.Index(good, `,"entries"`)] + "}"), want: ErrNotDocument},
+		{name: "an array", r: strings.NewReader("[1]"), want: ErrNotDocument},
+		{name: "null", r: strings.NewReader("null"), want: ErrNotDocument},
+		{name: "one byte over the cap", r: strings.NewReader(good), lim: Limits{MaxDocumentBytes: int64(len(good)) - 1}, want: ErrTooLarge},
 	} {
-		t.Run(name, func(t *testing.T) {
-			_, err := Decode(r, DefaultLimits())
-			if err == nil {
-				t.Fatal("Decode = nil error")
-			}
-			for _, s := range []error{ErrVersion, ErrNotDocument, ErrTooLarge, ErrInvalid} {
-				if errors.Is(err, s) {
-					t.Errorf("Decode = %v, matching %v; want a plain error", err, s)
-				}
+		t.Run(tc.name, func(t *testing.T) {
+			doc, err := Decode(tc.r, tc.lim)
+			if err == nil || doc != nil || Refusal(err) != tc.want {
+				t.Errorf("Decode = %v, %v; want an error Refusal reads as %v", doc, err, tc.want)
 			}
 		})
 	}
-	if _, err := Decode(strings.NewReader("[1]"), DefaultLimits()); !errors.Is(err, ErrNotDocument) {
-		t.Errorf("Decode(an array) = %v, want ErrNotDocument", err)
+	bodies := map[string][]byte{"the sample": []byte(good)}
+	for _, path := range goldens {
+		body, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		bodies[path] = body
 	}
-	if _, err := Decode(strings.NewReader("null"), DefaultLimits()); !errors.Is(err, ErrNotDocument) {
-		t.Errorf("Decode(null) = %v, want ErrNotDocument", err)
+	for name, body := range bodies {
+		for n := range body {
+			if _, err := Decode(bytes.NewReader(body[:n]), Limits{}); err == nil || Refusal(err) != nil {
+				t.Fatalf("Decode(the first %d bytes of %s) = %v, want a plain error", n, name, err)
+			}
+		}
 	}
 }
 
