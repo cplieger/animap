@@ -17,8 +17,8 @@ import (
 // github-actions[bot], the author of a release a workflow's GITHUB_TOKEN
 // creates, and its animap.json and sidecar uploaded by that account, the
 // animap.json being the bytes the record's digest names. Any other creator
-// or uploader is ErrProvenance, asking for no asset, and so is a body the
-// digest does not name. A record that is not the release's is ErrRelease, a
+// or uploader is ErrProvenance, asking for no asset, and so is a digest
+// not in sha256 hex or a body the digest does not name. A record that is not the release's is ErrRelease, a
 // record that does not arrive whole refuses nothing, a failed status is a
 // plain *StatusError, and none of them asks for an asset.
 func TestFetchChecksTheCreator(t *testing.T) {
@@ -73,7 +73,8 @@ func TestFetchChecksTheCreator(t *testing.T) {
 		{name: "the document listed twice", replies: record(recordWith(tag, bot, docAsset, docAsset, sideAsset)), want: ErrProvenance, asked: only},
 		{name: "another asset uploaded by a person", replies: record(recordWith(tag, bot, docAsset, sideAsset, assetOf("notes.txt", "cplieger", "notes"))), asked: all},
 		{name: "a digest naming other bytes", replies: record(recordWith(tag, bot, assetOf("animap.json", bot, body+" "), sideAsset)), want: ErrProvenance, asked: all},
-		{name: "a null digest", replies: record(recordWith(tag, bot, `{"name":"animap.json","uploader":{"login":"`+bot+`"},"digest":null}`, sideAsset)), want: ErrProvenance, asked: all},
+		{name: "a null digest", replies: record(recordWith(tag, bot, `{"name":"animap.json","uploader":{"login":"`+bot+`"},"digest":null}`, sideAsset)), want: ErrProvenance, asked: only},
+		{name: "a digest not in sha256 hex", replies: record(recordWith(tag, bot, `{"name":"animap.json","uploader":{"login":"`+bot+`"},"digest":"sha256:`+strings.ToUpper(sum(body))+`"}`, sideAsset)), want: ErrProvenance, asked: only},
 		{name: "a record of another tag", replies: record(recordOf("v2026.10.15", bot, body)), want: ErrRelease, asked: only},
 		{name: "a record with no tag", replies: record(`{"author":{"login":"` + bot + `"},"assets":[` + assets + `]}`), want: ErrRelease, asked: only},
 		{name: "a null record", replies: record("null"), want: ErrRelease, asked: only},

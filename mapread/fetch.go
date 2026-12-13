@@ -125,6 +125,8 @@ var (
 	tagRE     = regexp.MustCompile(`^v\d{4}\.\d{2}\.\d{2}(\.\d{4})?$`)
 	// sidecarRE is sha256sum's line for the asset.
 	sidecarRE = regexp.MustCompile(`^([0-9a-f]{64}) {2}animap\.json\n?$`)
+	// digestRE is the form GitHub's record gives an asset's digest.
+	digestRE = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 )
 
 // assetHosts serve release assets after github.com redirects a download.
@@ -285,14 +287,14 @@ func location(a answer) (string, error) {
 	return a.loc, nil
 }
 
-// Fetch reads r's record on GitHub's REST API, then its animap.json and its
-// .sha256 sidecar, and decodes the verified body under lim. ErrProvenance
-// refuses a release not created by github-actions[bot] or whose two assets it
-// did not upload, asking for neither, and a body the record's digest does not
-// name; ErrRelease an undated tag or another release's record; ErrChecksum a
-// bad sidecar; ErrTooLarge a body over lim.MaxDocumentBytes; ErrRedirect a
-// redirect off HTTPS or off the record's or the assets' hosts. Any other
-// failure refuses nothing. c must not be nil; its CheckRedirect is not used.
+// Fetch reads r's GitHub release record, its animap.json and .sha256 sidecar,
+// and decodes the verified body under lim; c must not be nil, and its
+// CheckRedirect is unused. ErrProvenance refuses a record not showing
+// github-actions[bot] made the release and both assets or giving animap.json
+// no sha256 digest, and a body that digest does not name; ErrRelease an
+// undated tag, another release's record or one over 1 MiB; ErrChecksum a bad
+// sidecar; ErrTooLarge a body over lim.MaxDocumentBytes; ErrRedirect a redirect
+// off HTTPS or its hosts; Decode its refusals. Nothing else refuses a release.
 func (r Release) Fetch(ctx context.Context, c *http.Client, lim Limits) (Fetched, error) {
 	if c == nil {
 		return Fetched{}, errors.New("mapread: Fetch needs an HTTP client")
@@ -383,8 +385,8 @@ func (r Release) provenance(ctx context.Context, c http.Client, base *url.URL) (
 	return uploaded(r.Tag, rec.Assets)
 }
 
-// uploaded is the digest of the one animap.json in assets, once it and the one
-// sidecar there were uploaded by publisher.
+// uploaded is the sha256 digest of the one animap.json in assets, once it and
+// the one sidecar there were uploaded by publisher.
 func uploaded(tag string, assets []releaseAsset) (string, error) {
 	var digest string
 	listed := map[string]int{}
@@ -402,6 +404,9 @@ func uploaded(tag string, assets []releaseAsset) (string, error) {
 	}
 	if listed["animap.json"] != 1 || listed["animap.json.sha256"] != 1 {
 		return "", fmt.Errorf("%w: %s's release record does not list animap.json and its sidecar once each", ErrProvenance, tag)
+	}
+	if !digestRE.MatchString(digest) {
+		return "", fmt.Errorf("%w: %s's release record gives animap.json no sha256 digest", ErrProvenance, tag)
 	}
 	return digest, nil
 }
