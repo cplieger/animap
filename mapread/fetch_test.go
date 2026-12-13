@@ -664,3 +664,25 @@ func TestFetchFailedTransfer(t *testing.T) {
 		})
 	}
 }
+
+// An asset published cut short, with a sidecar of the cut bytes, passes
+// the checksum and fails to decode as a plain error.
+func TestFetchTruncatedAssetWithItsSidecar(t *testing.T) {
+	body := encodeSample(t)
+	for name, cut := range map[string]string{
+		"after version": body[:strings.Index(body, `"version":2`)+len(`"version":2`)],
+		"halfway":       body[:len(body)/2],
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := &release{assets: map[string]string{assetPath: cut, assetPath + ".sha256": sidecar(cut)}}
+			src, c := serve(t, f)
+			got, err := (Release{Source: src, Tag: tag}).Fetch(t.Context(), c, DefaultLimits())
+			if err == nil || got.Document != nil || Refusal(err) != nil {
+				t.Errorf("Fetch = %+v, %v; want a plain decode error", got, err)
+			}
+			if se, ok := errors.AsType[*StatusError](err); ok {
+				t.Errorf("Fetch error %v carries %+v, want no StatusError", err, se)
+			}
+		})
+	}
+}
