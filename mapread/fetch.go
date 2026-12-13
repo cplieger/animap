@@ -135,9 +135,10 @@ const (
 	maxRecordBytes  = 1 << 20
 )
 
-// publisher is the author GitHub's API reports for a release created with a
-// workflow's GITHUB_TOKEN. A login decides alone: an account login holds
-// only letters, digits and hyphens, and the github-actions app is GitHub's.
+// publisher is the author and asset uploader GitHub's API reports for a
+// release a workflow's GITHUB_TOKEN creates and uploads to. A login decides
+// alone: an account login holds only letters, digits and hyphens, and the
+// github-actions app is GitHub's.
 const publisher = "github-actions[bot]"
 
 // apiHeader asks for the REST API's JSON at the version the release record
@@ -284,14 +285,14 @@ func location(a answer) (string, error) {
 	return a.loc, nil
 }
 
-// Fetch reads r's record on GitHub's REST API, then its animap.json and .sha256
-// sidecar, and decodes the verified body under lim. It refuses a release not
-// created by github-actions[bot] with ErrProvenance, asking for no asset; an
-// undated tag or another release's record with ErrRelease; a bad sidecar with
-// ErrChecksum; a body over lim.MaxDocumentBytes with ErrTooLarge; a redirect
-// off HTTPS, or off the API's host for the record and the Source's and GitHub's
-// asset hosts for an asset, with ErrRedirect. Any other failed answer is a
-// plain *StatusError. c must not be nil; its CheckRedirect is not used.
+// Fetch reads r's record on GitHub's REST API, then its animap.json and its
+// .sha256 sidecar, and decodes the verified body under lim. ErrProvenance
+// refuses a release not created by github-actions[bot] or whose two assets it
+// did not upload, asking for neither, and a body the record's digest does not
+// name; ErrRelease an undated tag or another release's record; ErrChecksum a
+// bad sidecar; ErrTooLarge a body over lim.MaxDocumentBytes; ErrRedirect a
+// redirect off HTTPS or off the record's or the assets' hosts. Any other
+// failure refuses nothing. c must not be nil; its CheckRedirect is not used.
 func (r Release) Fetch(ctx context.Context, c *http.Client, lim Limits) (Fetched, error) {
 	if c == nil {
 		return Fetched{}, errors.New("mapread: Fetch needs an HTTP client")
@@ -303,7 +304,7 @@ func (r Release) Fetch(ctx context.Context, c *http.Client, lim Limits) (Fetched
 	if !tagRE.MatchString(r.Tag) {
 		return Fetched{}, fmt.Errorf("%w: tag %q is not a dated data release", ErrRelease, r.Tag)
 	}
-	err = r.provenance(ctx, *c, base)
+	digest, err := r.provenance(ctx, *c, base)
 	if err != nil {
 		return Fetched{}, err
 	}
@@ -318,29 +319,40 @@ func (r Release) Fetch(ctx context.Context, c *http.Client, lim Limits) (Fetched
 	if m == nil {
 		return Fetched{}, fmt.Errorf("%w: %s.sha256 is not one sha256sum line for animap.json", ErrChecksum, r.Tag)
 	}
-	var want [32]byte
-	if _, hexErr := hex.Decode(want[:], m[1]); hexErr != nil {
-		return Fetched{}, fmt.Errorf("%w: %w", ErrChecksum, hexErr)
-	}
 	body, err := get(ctx, *c, policy, asset, nil, lim.MaxDocumentBytes, ErrTooLarge)
 	if err != nil {
 		return Fetched{}, err
 	}
-	if sha256.Sum256(body) != want {
+	sum := sha256.Sum256(body)
+	if hex.EncodeToString(sum[:]) != string(m[1]) {
 		return Fetched{}, fmt.Errorf("%w: %s animap.json does not match its sidecar", ErrChecksum, r.Tag)
+	}
+	if digest != "sha256:"+string(m[1]) {
+		return Fetched{}, fmt.Errorf("%w: %s animap.json is not the body its release record's digest names", ErrProvenance, r.Tag)
 	}
 	doc, err := Decode(bytes.NewReader(body), lim)
 	if err != nil {
 		return Fetched{}, err
 	}
-	return Fetched{Document: doc, Bytes: int64(len(body)), SHA256: want}, nil
+	return Fetched{Document: doc, Bytes: int64(len(body)), SHA256: sum}, nil
 }
 
-// provenance refuses r unless its record names r.Tag and publisher as its
-// author, read from api.github.com for github.com, else from GitHub
-// Enterprise Server's /api/v3 on base, following redirects on that host
-// only (https://docs.github.com/en/rest/releases/releases#get-a-release-by-tag-name).
-func (r Release) provenance(ctx context.Context, c http.Client, base *url.URL) error {
+// releaseAsset is one asset a release record lists.
+type releaseAsset struct {
+	Uploader struct {
+		Login string `json:"login"`
+	} `json:"uploader"`
+	Name   string `json:"name"`
+	Digest string `json:"digest"`
+}
+
+// provenance is the digest r's record gives its animap.json, once the record
+// names r.Tag, and publisher as the release's author and as the uploader of
+// animap.json and its sidecar, each listed once. It reads the record from
+// api.github.com for github.com, else from GitHub Enterprise Server's /api/v3
+// on base, following redirects on that host only
+// (https://docs.github.com/en/rest/releases/releases#get-a-release-by-tag-name).
+func (r Release) provenance(ctx context.Context, c http.Client, base *url.URL) (string, error) {
 	api := base.JoinPath("api", "v3")
 	if base.Host == "github.com" {
 		api = &url.URL{Scheme: "https", Host: "api.github.com"}
@@ -348,24 +360,50 @@ func (r Release) provenance(ctx context.Context, c http.Client, base *url.URL) e
 	u := api.String() + "/repos/" + r.Source.Repo + "/releases/tags/" + r.Tag
 	body, err := get(ctx, c, redirects([]string{api.Hostname()}), u, apiHeader, maxRecordBytes, ErrRelease)
 	if err != nil {
-		return err
+		return "", err
 	}
 	var rec struct {
 		TagName string `json:"tag_name"`
 		Author  struct {
 			Login string `json:"login"`
 		} `json:"author"`
+		Assets []releaseAsset `json:"assets"`
 	}
+	// A body that does not decode may be one cut at a clean EOF, so it judges
+	// nothing.
 	if err := json.Unmarshal(body, &rec); err != nil {
-		return fmt.Errorf("%w: %s's release record: %w", ErrRelease, r.Tag, err)
+		return "", fmt.Errorf("mapread: %s's release record: %w", r.Tag, err)
 	}
 	if rec.TagName != r.Tag {
-		return fmt.Errorf("%w: %s's release record names tag %.64q", ErrRelease, r.Tag, rec.TagName)
+		return "", fmt.Errorf("%w: %s's release record names tag %.64q", ErrRelease, r.Tag, rec.TagName)
 	}
 	if rec.Author.Login != publisher {
-		return fmt.Errorf("%w: %s was created by %.64q", ErrProvenance, r.Tag, rec.Author.Login)
+		return "", fmt.Errorf("%w: %s was created by %.64q", ErrProvenance, r.Tag, rec.Author.Login)
 	}
-	return nil
+	return uploaded(r.Tag, rec.Assets)
+}
+
+// uploaded is the digest of the one animap.json in assets, once it and the one
+// sidecar there were uploaded by publisher.
+func uploaded(tag string, assets []releaseAsset) (string, error) {
+	var digest string
+	listed := map[string]int{}
+	for _, a := range assets {
+		if a.Name != "animap.json" && a.Name != "animap.json.sha256" {
+			continue
+		}
+		listed[a.Name]++
+		if a.Uploader.Login != publisher {
+			return "", fmt.Errorf("%w: %s's %s was uploaded by %.64q", ErrProvenance, tag, a.Name, a.Uploader.Login)
+		}
+		if a.Name == "animap.json" {
+			digest = a.Digest
+		}
+	}
+	if listed["animap.json"] != 1 || listed["animap.json.sha256"] != 1 {
+		return "", fmt.Errorf("%w: %s's release record does not list animap.json and its sidecar once each", ErrProvenance, tag)
+	}
+	return digest, nil
 }
 
 func redirects(hosts []string) func(*http.Request, []*http.Request) error {
@@ -377,13 +415,18 @@ func redirects(hosts []string) func(*http.Request, []*http.Request) error {
 		if strings.EqualFold(req.URL.Scheme, "https") {
 			err = policy(req, via)
 		}
-		if err != nil {
-			// req.Response is the redirect that asked for req; via's last
-			// request received it. A RoundTripper need not set Response.Request.
-			se := newStatusError(via[len(via)-1].URL.String(), req.Response)
-			return fmt.Errorf("%w: %w: %w", ErrRedirect, err, se)
+		if err == nil {
+			return nil
 		}
-		return nil
+		// req.Response is the redirect that asked for req; via's last request
+		// received it. A RoundTripper need not set Response.Request.
+		se := newStatusError(via[len(via)-1].URL.String(), req.Response)
+		// A chain past the hop cap is a server's loop, not a verdict on the
+		// release.
+		if rr, ok := errors.AsType[*httpclient.RedirectRefusedError](err); ok && rr.Reason == httpclient.RedirectTooMany {
+			return fmt.Errorf("%w: %w", err, se)
+		}
+		return fmt.Errorf("%w: %w: %w", ErrRedirect, err, se)
 	}
 }
 

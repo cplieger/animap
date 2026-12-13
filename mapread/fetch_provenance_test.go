@@ -1,6 +1,8 @@
 package mapread
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"maps"
 	"net/http"
@@ -13,16 +15,22 @@ import (
 
 // Fetch takes a release only when GitHub's API reports it created by
 // github-actions[bot], the author of a release a workflow's GITHUB_TOKEN
-// creates. Any other creator is ErrProvenance, a record that is not the
-// release's is ErrRelease, a failed status is a plain *StatusError, and
-// none of them asks for an asset.
+// creates, and its animap.json and sidecar uploaded by that account, the
+// animap.json being the bytes the record's digest names. Any other creator
+// or uploader is ErrProvenance, asking for no asset, and so is a body the
+// digest does not name. A record that is not the release's is ErrRelease, a
+// record that does not arrive whole refuses nothing, a failed status is a
+// plain *StatusError, and none of them asks for an asset.
 func TestFetchChecksTheCreator(t *testing.T) {
 	const (
 		doc      = "https://github.com" + assetPath
 		side     = doc + ".sha256"
 		idRecord = "https://api.github.com/repositories/1/releases/tags/" + tag
+		bot      = "github-actions[bot]"
 	)
 	body := encodeSample(t)
+	docAsset, sideAsset := assetOf("animap.json", bot, body), assetOf("animap.json.sha256", bot, sidecar(body))
+	assets := docAsset + "," + sideAsset
 	with := func(more map[string]reply) map[string]reply {
 		r := map[string]reply{side: {status: http.StatusOK, body: sidecar(body)}, doc: {status: http.StatusOK, body: body}}
 		maps.Copy(r, more)
@@ -35,36 +43,50 @@ func TestFetchChecksTheCreator(t *testing.T) {
 	limited := http.Header{}
 	limited.Set("X-RateLimit-Remaining", "0")
 	limited.Set("X-RateLimit-Reset", strconv.FormatInt(time.Now().Add(30*time.Second).Unix(), 10))
-	only := []string{recordURL}
+	only, all := []string{recordURL}, []string{recordURL, side, doc}
 	for _, tc := range []struct {
 		replies map[string]reply
-		// want is Refusal's answer; nil with code 0 is the document.
+		// want is Refusal's answer; nil with code 0 and plain false is the document.
 		want  error
 		name  string
 		asked []string
 		// code is the *StatusError at recordURL the error carries, none when 0.
 		code    int
 		limited bool
+		// plain is an error with no sentinel and no *StatusError.
+		plain bool
 	}{
-		{name: "created by the publish workflow", replies: record(recordOf(tag, "github-actions[bot]")), asked: []string{recordURL, side, doc}},
-		{name: "created by a person", replies: record(recordOf(tag, "cplieger")), want: ErrProvenance, asked: only},
-		{name: "created by another app", replies: record(recordOf(tag, "renovate[bot]")), want: ErrProvenance, asked: only},
-		{name: "created by a user named like the workflow", replies: record(recordOf(tag, "github-actions")), want: ErrProvenance, asked: only},
-		{name: "created by a long login", replies: record(recordOf(tag, strings.Repeat("a", 4096))), want: ErrProvenance, asked: only},
-		{name: "an empty author", replies: record(recordOf(tag, "")), want: ErrProvenance, asked: only},
-		{name: "no author", replies: record(`{"tag_name":"` + tag + `"}`), want: ErrProvenance, asked: only},
-		{name: "a null author", replies: record(`{"tag_name":"` + tag + `","author":null}`), want: ErrProvenance, asked: only},
-		{name: "a record of another tag", replies: record(recordOf("v2026.10.15", "github-actions[bot]")), want: ErrRelease, asked: only},
-		{name: "a record with no tag", replies: record(`{"author":{"login":"github-actions[bot]"}}`), want: ErrRelease, asked: only},
+		{name: "created by the publish workflow", replies: record(recordOf(tag, bot, body)), asked: all},
+		{name: "created by a person", replies: record(recordOf(tag, "cplieger", body)), want: ErrProvenance, asked: only},
+		{name: "created by another app", replies: record(recordOf(tag, "renovate[bot]", body)), want: ErrProvenance, asked: only},
+		{name: "created by a user named like the workflow", replies: record(recordOf(tag, "github-actions", body)), want: ErrProvenance, asked: only},
+		{name: "created by a long login", replies: record(recordOf(tag, strings.Repeat("a", 4096), body)), want: ErrProvenance, asked: only},
+		{name: "an empty author", replies: record(recordOf(tag, "", body)), want: ErrProvenance, asked: only},
+		{name: "no author", replies: record(`{"tag_name":"` + tag + `","assets":[` + assets + `]}`), want: ErrProvenance, asked: only},
+		{name: "a null author", replies: record(`{"tag_name":"` + tag + `","author":null,"assets":[` + assets + `]}`), want: ErrProvenance, asked: only},
+		{name: "the document uploaded by a person", replies: record(recordWith(tag, bot, assetOf("animap.json", "cplieger", body), sideAsset)), want: ErrProvenance, asked: only},
+		{name: "the sidecar uploaded by a person", replies: record(recordWith(tag, bot, docAsset, assetOf("animap.json.sha256", "cplieger", sidecar(body)))), want: ErrProvenance, asked: only},
+		{name: "the document uploaded by a long login", replies: record(recordWith(tag, bot, assetOf("animap.json", strings.Repeat("a", 4096), body), sideAsset)), want: ErrProvenance, asked: only},
+		{name: "an asset with a null uploader", replies: record(recordWith(tag, bot, `{"name":"animap.json","uploader":null,"digest":"sha256:`+sum(body)+`"}`, sideAsset)), want: ErrProvenance, asked: only},
+		{name: "no assets", replies: record(recordWith(tag, bot)), want: ErrProvenance, asked: only},
+		{name: "no sidecar listed", replies: record(recordWith(tag, bot, docAsset)), want: ErrProvenance, asked: only},
+		{name: "the document listed twice", replies: record(recordWith(tag, bot, docAsset, docAsset, sideAsset)), want: ErrProvenance, asked: only},
+		{name: "another asset uploaded by a person", replies: record(recordWith(tag, bot, docAsset, sideAsset, assetOf("notes.txt", "cplieger", "notes"))), asked: all},
+		{name: "a digest naming other bytes", replies: record(recordWith(tag, bot, assetOf("animap.json", bot, body+" "), sideAsset)), want: ErrProvenance, asked: all},
+		{name: "a null digest", replies: record(recordWith(tag, bot, `{"name":"animap.json","uploader":{"login":"`+bot+`"},"digest":null}`, sideAsset)), want: ErrProvenance, asked: all},
+		{name: "a record of another tag", replies: record(recordOf("v2026.10.15", bot, body)), want: ErrRelease, asked: only},
+		{name: "a record with no tag", replies: record(`{"author":{"login":"` + bot + `"},"assets":[` + assets + `]}`), want: ErrRelease, asked: only},
 		{name: "a null record", replies: record("null"), want: ErrRelease, asked: only},
-		{name: "a body that is not JSON", replies: record("<html></html>"), want: ErrRelease, asked: only},
-		{name: "a record over its cap", replies: record(recordOf(tag, "github-actions[bot]") + strings.Repeat(" ", 1<<20)), want: ErrRelease, asked: only},
+		{name: "a record over its cap", replies: record(recordOf(tag, bot, body) + strings.Repeat(" ", 1<<20)), want: ErrRelease, asked: only},
+		{name: "a body that is not JSON", replies: record("<html></html>"), plain: true, asked: only},
+		{name: "a record cut short", replies: record(recordOf(tag, bot, body)[:60]), plain: true, asked: only},
+		{name: "an empty body", replies: record(""), plain: true, asked: only},
 		{name: "a 404", replies: answer(reply{status: http.StatusNotFound}), code: http.StatusNotFound, asked: only},
 		{name: "a rate-limited 403", replies: answer(reply{status: http.StatusForbidden, header: limited}), code: http.StatusForbidden, limited: true, asked: only},
 		{name: "a 503", replies: answer(reply{status: http.StatusServiceUnavailable}), code: http.StatusServiceUnavailable, asked: only},
 		{name: "a move on the API host", replies: with(map[string]reply{
 			recordURL: {status: http.StatusMovedPermanently, location: idRecord},
-			idRecord:  {status: http.StatusOK, body: recordOf(tag, "github-actions[bot]")},
+			idRecord:  {status: http.StatusOK, body: recordOf(tag, bot, body)},
 		}), asked: []string{recordURL, idRecord, side, doc}},
 		{name: "a move to another host", replies: answer(reply{status: http.StatusMovedPermanently, location: "https://example.org/r"}), want: ErrRedirect, code: http.StatusMovedPermanently, asked: only},
 		{name: "a move to the source's host", replies: answer(reply{status: http.StatusMovedPermanently, location: "https://github.com/cplieger/animap/releases/tag/" + tag}), want: ErrRedirect, code: http.StatusMovedPermanently, asked: only},
@@ -72,7 +94,7 @@ func TestFetchChecksTheCreator(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			n := &network{replies: tc.replies, withRequest: true}
 			got, err := (Release{Source: Source{Repo: "cplieger/animap"}, Tag: tag}).Fetch(t.Context(), &http.Client{Transport: n}, DefaultLimits())
-			success := tc.want == nil && tc.code == 0
+			success := tc.want == nil && tc.code == 0 && !tc.plain
 			switch {
 			case success && (err != nil || got.Document == nil):
 				t.Errorf("Fetch = %+v, %v; want the document", got, err)
@@ -95,6 +117,12 @@ func TestFetchChecksTheCreator(t *testing.T) {
 			}
 		})
 	}
+}
+
+// sum is body's SHA-256 in lowercase hex.
+func sum(body string) string {
+	s := sha256.Sum256([]byte(body))
+	return hex.EncodeToString(s[:])
 }
 
 // roundTripFunc is a RoundTripper from a function.

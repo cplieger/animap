@@ -20,9 +20,9 @@ import (
 
 // release is a fake GitHub: releases/latest answers with latest, each
 // asset path with its body, and the REST API under /api/v3 with the
-// publish workflow's record of any tag no asset path overrides. A path in
-// cut declares that many bytes more than it sends. It records every path
-// asked.
+// publish workflow's record of any tag no asset path overrides, listing the
+// animap.json it serves. A path in cut declares that many bytes more than it
+// sends. It records every path asked.
 type release struct {
 	assets map[string]string
 	cut    map[string]int
@@ -40,8 +40,8 @@ func (f *release) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	body, ok := f.assets[r.URL.Path]
-	if !ok && strings.HasPrefix(r.URL.Path, "/api/v3/repos/") {
-		body, ok = published(r.URL.Path)
+	if repo, tg, found := strings.Cut(strings.TrimPrefix(r.URL.Path, "/api/v3/repos/"), "/releases/tags/"); !ok && found && strings.HasPrefix(r.URL.Path, "/api/v3/repos/") {
+		body, ok = recordOf(tg, "github-actions[bot]", f.assets["/"+repo+"/releases/download/"+tg+"/animap.json"]), true
 	}
 	if !ok {
 		http.NotFound(w, r)
@@ -61,16 +61,23 @@ const (
 )
 
 // recordOf is GitHub's REST API record of the release at tag, created by
-// login (https://docs.github.com/en/rest/releases/releases#get-a-release-by-tag-name).
-func recordOf(tag, login string) string {
-	return fmt.Sprintf(`{"url":"https://api.github.com/repos/cplieger/animap/releases/1","tag_name":%q,"author":{"login":%q,"type":"Bot"},"assets":[]}`, tag, login)
+// login, whose animap.json is body with its sidecar, both uploaded by the
+// publish workflow
+// (https://docs.github.com/en/rest/releases/releases#get-a-release-by-tag-name).
+func recordOf(tag, login, body string) string {
+	return recordWith(tag, login, assetOf("animap.json", "github-actions[bot]", body), assetOf("animap.json.sha256", "github-actions[bot]", sidecar(body)))
 }
 
-// published is the publish workflow's record of the release a
-// .../releases/tags/<tag> path names.
-func published(path string) (string, bool) {
-	_, tg, ok := strings.Cut(path, "/releases/tags/")
-	return recordOf(tg, "github-actions[bot]"), ok
+// recordWith is the record of the release at tag, created by login, listing
+// assets.
+func recordWith(tag, login string, assets ...string) string {
+	return fmt.Sprintf(`{"url":"https://api.github.com/repos/cplieger/animap/releases/1","tag_name":%q,"author":{"login":%q,"type":"Bot"},"assets":[%s]}`, tag, login, strings.Join(assets, ","))
+}
+
+// assetOf is a record's entry for the asset name holding body, uploaded by
+// uploader.
+func assetOf(name, uploader, body string) string {
+	return fmt.Sprintf(`{"name":%q,"state":"uploaded","uploader":{"login":%q,"type":"Bot"},"digest":"sha256:%x"}`, name, uploader, sha256.Sum256([]byte(body)))
 }
 
 func sidecar(body string) string {
@@ -239,9 +246,10 @@ type reply struct {
 }
 
 // network answers each URL with its reply, a release record on
-// api.github.com with the publish workflow's record, and any other with a
-// 404, recording every URL asked. A real transport sets Response.Request;
-// withRequest says whether this one does.
+// api.github.com with the publish workflow's record listing the animap.json
+// its replies serve, and any other with a 404, recording every URL asked. A
+// real transport sets Response.Request; withRequest says whether this one
+// does.
 type network struct {
 	replies     map[string]reply
 	asked       []string
@@ -253,8 +261,9 @@ func (n *network) RoundTrip(r *http.Request) (*http.Response, error) {
 	rp, ok := n.replies[r.URL.String()]
 	if !ok {
 		rp = reply{status: http.StatusNotFound}
-		if body, found := published(r.URL.Path); found && r.URL.Host == "api.github.com" && strings.HasPrefix(r.URL.Path, "/repos/") {
-			rp = reply{status: http.StatusOK, body: body}
+		repo, tg, found := strings.Cut(strings.TrimPrefix(r.URL.Path, "/repos/"), "/releases/tags/")
+		if found && r.URL.Host == "api.github.com" && strings.HasPrefix(r.URL.Path, "/repos/") {
+			rp = reply{status: http.StatusOK, body: recordOf(tg, "github-actions[bot]", n.served("https://github.com/"+repo+"/releases/download/"+tg+"/animap.json"))}
 		}
 	}
 	if rp.err != nil {
@@ -272,6 +281,19 @@ func (n *network) RoundTrip(r *http.Request) (*http.Response, error) {
 		resp.Request = r
 	}
 	return resp, nil
+}
+
+// served is the body the replies give for u after their redirects, "" when
+// none gives one within ten hops.
+func (n *network) served(u string) string {
+	for range 10 {
+		rp := n.replies[u]
+		if rp.location == "" {
+			return rp.body
+		}
+		u = rp.location
+	}
+	return ""
 }
 
 // Every answer to either request: a 200, each status class, a redirect
@@ -336,8 +358,8 @@ func TestFetchAnswers(t *testing.T) {
 		{name: "a redirect to ftp", replies: to(doc, "ftp://release-assets.githubusercontent.com/a", http.StatusFound), want: ErrRedirect, at: doc, code: http.StatusFound, notAsked: "ftp://release-assets.githubusercontent.com/a"},
 		{name: "a redirect to gopher", replies: to(doc, "gopher://github.com/a", http.StatusFound), want: ErrRedirect, at: doc, code: http.StatusFound, notAsked: "gopher://github.com/a"},
 		{name: "a redirect with no Location", replies: answer(doc, http.StatusFound), at: doc, code: http.StatusFound},
-		// httpclient's default hop cap is part of Fetch's contract: five hops are followed, the sixth is refused unasked.
-		{name: "a sixth hop on the source's host", replies: hops(6), want: ErrRedirect, at: hop(5), code: http.StatusFound, notAsked: hop(6)},
+		// httpclient's default hop cap is part of Fetch's contract: five hops are followed, and the sixth, a fault of an allowed host, is not asked and refuses nothing.
+		{name: "a sixth hop on the source's host", replies: hops(6), at: hop(5), code: http.StatusFound, notAsked: hop(6)},
 		{name: "five hops on the source's host", replies: hops(5)},
 		{name: "a redirect to a 404", replies: func() map[string]reply {
 			r := to(doc, assets, http.StatusFound)
@@ -501,7 +523,7 @@ func TestFetchFromAMovedRepository(t *testing.T) {
 	body := encodeSample(t)
 	replies := map[string]reply{
 		recordURL:          {status: http.StatusMovedPermanently, location: idRecord},
-		idRecord:           {status: http.StatusOK, body: recordOf(tag, "github-actions[bot]")},
+		idRecord:           {status: http.StatusOK, body: recordOf(tag, "github-actions[bot]", body)},
 		oldLatest:          {status: http.StatusMovedPermanently, location: movedLatest},
 		movedLatest:        {status: http.StatusFound, location: movedTag},
 		oldDoc + ".sha256": {status: http.StatusMovedPermanently, location: newDoc + ".sha256"},
