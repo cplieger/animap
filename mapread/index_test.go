@@ -480,6 +480,61 @@ func TestRoutesTMDBMovies(t *testing.T) {
 	}
 }
 
+// walkDoc is an anime on series 10 whose regular runs, between gaps,
+// land 3-4 on 10 and 20, 6-8 on 30 then 10, 10 on 20 and 12 nowhere, with
+// a special that is movie 50 and no credits, and a film whose episodes
+// 1-2, on 40, and 4, stating no TVDB, are movie 5, 3 is a gap and 5 is
+// movie 6.
+func walkDoc() *Document {
+	return &Document{Anime: []Anime{
+		{AniDBID: 1, Type: "TV", TVDBID: 10, Last: Last{Regular: 13, Special: 2}, Episodes: []Run{
+			{Kind: Regular, Start: 3, End: 4, TVDB: targets(at(1, 1), on(20, 1, 1))},
+			{Kind: Regular, Start: 6, End: 8, TVDB: targets(on(30, 1, 1), at(1, 3))},
+			{Kind: Regular, Start: 10, End: 10, TVDB: targets(on(20, 2, 1))},
+			{Kind: Regular, Start: 12, End: 12, TVDB: targets()},
+			{Kind: Special, Start: 1, End: 1, TMDBMovies: []int{50}},
+		}},
+		{AniDBID: 2, Type: "MOVIE", Last: Last{Regular: 5}, Episodes: []Run{
+			{Kind: Regular, Start: 1, End: 2, TVDB: targets(on(40, 1, 1)), TMDBMovies: []int{5}},
+			{Kind: Regular, Start: 4, End: 4, TMDBMovies: []int{5}},
+			{Kind: Regular, Start: 5, End: 5, TMDBMovies: []int{6}},
+		}},
+	}}
+}
+
+func TestRoutesWalk(t *testing.T) {
+	x := NewIndex(walkDoc())
+	for _, tc := range []struct {
+		name  string
+		parts []Part
+		want  Routes
+	}{
+		{"gaps before, between and after runs", []Part{{AniDBID: 1, Kind: Regular}}, Routes{TVDB: []int{10, 20, 30}}},
+		{"a part inside one run, its targets in order", []Part{regulars(1, 7, 7)}, Routes{TVDB: []int{30, 10}}},
+		{"a part clipping two runs around a gap", []Part{regulars(1, 4, 6)}, Routes{TVDB: []int{10, 20, 30}}},
+		{"targets repeated across parts, each series once", []Part{regulars(1, 6, 8), regulars(1, 3, 4), regulars(1, 10, 10)}, Routes{TVDB: []int{30, 10, 20}}},
+		{"a part in a gap before a run falls back to the row's series", []Part{regulars(1, 10, 10), regulars(1, 9, 9)}, Routes{TVDB: []int{20, 10}}},
+		{"a part on a gap and a run landing nowhere", []Part{regulars(1, 11, 12), regulars(1, 10, 10)}, Routes{TVDB: []int{10, 20}}},
+		{"a kind with no episodes names the row's series", []Part{{AniDBID: 1, Kind: Credit}}, Routes{TVDB: []int{10}}},
+		{"a movie and a gap disagree", []Part{{AniDBID: 1, Kind: Special}}, Routes{TVDB: []int{10}}},
+		{"a movie alone", []Part{{AniDBID: 1, Kind: Special, Start: 1, End: 1}}, Routes{TVDB: []int{10}, TMDBMovies: []int{50}}},
+		{"two runs stating one movie", []Part{regulars(2, 1, 2), regulars(2, 4, 4)}, Routes{TVDB: []int{40}, TMDBMovies: []int{5}}},
+		{"a gap between runs stating one movie", []Part{regulars(2, 1, 4)}, Routes{TVDB: []int{40}}},
+		{"runs stating two movies", []Part{regulars(2, 4, 5)}, Routes{}},
+		{"a combined part over every run", []Part{{AniDBID: 2, Kind: Regular, Combined: true}}, Routes{TVDB: []int{40}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := Entry{Parts: tc.parts}
+			if got := x.Routes(e); !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("Routes = %+v, want %+v", got, tc.want)
+			}
+			if got := routesByEpisode(x, e); !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("routesByEpisode = %+v, want %+v", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestIndexMovies(t *testing.T) {
 	x := NewIndex(moviesDoc())
 	for _, tc := range []struct {
@@ -491,6 +546,7 @@ func TestIndexMovies(t *testing.T) {
 		{"episode order across parts", []Part{regulars(1, 3, 3), regulars(1, 1, 1)}, [][]int{{7}, {5, 6}}},
 		{"an episode with none", []Part{regulars(1, 4, 4)}, nil},
 		{"two anime", []Part{{AniDBID: 2, Kind: Regular}, regulars(1, 5, 6)}, [][]int{{5, 8}, {5, 6}}},
+		{"a part clipping runs around a gap", []Part{regulars(1, 2, 5)}, [][]int{{5, 6}, {7}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := x.Movies(Entry{Parts: tc.parts}); !reflect.DeepEqual(got, tc.want) {
