@@ -594,6 +594,8 @@ func TestSourceRefusedBeforeARequest(t *testing.T) {
 		{"a dot-dot name", Source{Repo: "cplieger/..", Base: good.Base}},
 		{"a dot owner", Source{Repo: "./animap", Base: good.Base}},
 		{"a dot name", Source{Repo: "cplieger/.", Base: good.Base}},
+		{"a 40-character owner", Source{Repo: strings.Repeat("o", 40) + "/animap", Base: good.Base}},
+		{"a 101-character name", Source{Repo: "cplieger/" + strings.Repeat("n", 101), Base: good.Base}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f.mu.Lock()
@@ -612,7 +614,7 @@ func TestSourceRefusedBeforeARequest(t *testing.T) {
 			}
 		})
 	}
-	for _, src := range []Source{good, {Repo: good.Repo, Base: good.Base + "/"}, {Repo: "c.p-l_1/a.n", Base: good.Base}} {
+	for _, src := range []Source{good, {Repo: good.Repo, Base: good.Base + "/"}, {Repo: "c.p-l_1/a.n", Base: good.Base}, {Repo: strings.Repeat("o", 39) + "/" + strings.Repeat("n", 100), Base: good.Base}} {
 		if _, err := src.base(); err != nil {
 			t.Errorf("base(%+v) = %v, want it accepted", src, err)
 		}
