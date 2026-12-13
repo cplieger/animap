@@ -487,6 +487,8 @@ func TestLatestRefusesAMove(t *testing.T) {
 		{name: "a 301 with a malformed Location", replies: moveTo(http.StatusMovedPermanently, "https://github.com/%zz"), want: ErrRelease, at: oldLatest, code: http.StatusMovedPermanently},
 		{name: "a malformed Location after the move", replies: thenAnswer(http.StatusFound, "https://github.com/%zz"), want: ErrRelease, at: movedLatest, code: http.StatusFound},
 		{name: "a 301 with no Location", replies: moveTo(http.StatusMovedPermanently, ""), want: ErrRelease, at: oldLatest, code: http.StatusMovedPermanently},
+		{name: "a 301 to a 40-character owner", replies: moveTo(http.StatusMovedPermanently, "https://github.com/"+strings.Repeat("o", 40)+"/animap/releases/latest"), want: ErrRelease, at: oldLatest, code: http.StatusMovedPermanently, notAsked: "https://github.com/" + strings.Repeat("o", 40) + "/animap/releases/latest"},
+		{name: "a 301 to a 101-character name", replies: moveTo(http.StatusMovedPermanently, "https://github.com/neworg/"+strings.Repeat("n", 101)+"/releases/latest"), want: ErrRelease, at: oldLatest, code: http.StatusMovedPermanently, notAsked: "https://github.com/neworg/" + strings.Repeat("n", 101) + "/releases/latest"},
 		{name: "a 307", replies: moveTo(http.StatusTemporaryRedirect, movedLatest), at: oldLatest, code: http.StatusTemporaryRedirect, notAsked: movedLatest},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
