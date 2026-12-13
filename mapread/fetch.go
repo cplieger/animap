@@ -46,7 +46,7 @@ type Fetched struct {
 // but 200, or a redirect they did not follow. Alone it refuses nothing (see
 // Refusal); ErrRelease or ErrRedirect wraps one when the answer judges the
 // release. A 200 refused for its body carries none, and nor does a failed
-// transfer or a redirect whose Location net/http cannot parse.
+// transfer. URL is the answering URL with no userinfo, query or fragment.
 type StatusError struct {
 	URL         string
 	Code        int
@@ -62,7 +62,7 @@ var (
 // newStatusError is resp's status as at's answer. Its rate-limit marks are
 // read here, once, because X-RateLimit-Reset counts from the answer.
 func newStatusError(at string, resp *http.Response) *StatusError {
-	se := &StatusError{URL: at, Code: resp.StatusCode}
+	se := &StatusError{URL: redact(at), Code: resp.StatusCode}
 	retry := httpclient.ParseRetryAfter(resp.Header.Get("Retry-After"))
 	se.rateLimited = se.Code == http.StatusTooManyRequests || se.Code == http.StatusForbidden &&
 		(retry > 0 || strings.TrimSpace(resp.Header.Get("X-RateLimit-Remaining")) == "0")
@@ -83,6 +83,17 @@ func untilReset(v string) time.Duration {
 		return 0
 	}
 	return min(max(time.Until(time.Unix(sec, 0)), 0), httpclient.RetryAfterCap)
+}
+
+// redact is raw with only its scheme, host and path: a caller's Base or a
+// peer's Location may carry userinfo, and GitHub's asset redirects carry a
+// signed query.
+func redact(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "[unparseable url]"
+	}
+	return (&url.URL{Scheme: u.Scheme, Host: u.Host, Path: u.Path, RawPath: u.RawPath}).String()
 }
 
 func (e *StatusError) Error() string {
@@ -125,13 +136,13 @@ func (s Source) base() (*url.URL, error) {
 	if b == "" {
 		b = "https://github.com"
 	}
+	// The text quotes nothing of Base, which may carry a credential, and
+	// wraps no url.Parse error, whose text holds the input.
 	u, err := url.Parse(strings.TrimSuffix(b, "/"))
 	switch {
-	case err != nil:
-		return nil, fmt.Errorf("mapread: base %q: %w", s.Base, err)
-	case u.Scheme != "https" || u.Host == "" || u.User != nil || u.Path != "" ||
+	case err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.Path != "" ||
 		u.RawQuery != "" || u.ForceQuery || u.Fragment != "":
-		return nil, fmt.Errorf("mapread: base %q is not an https origin", s.Base)
+		return nil, errors.New("mapread: Source.Base is not an https origin")
 	case !validRepo(s.Repo):
 		return nil, fmt.Errorf("mapread: repository %q is not owner/name", s.Repo)
 	}
@@ -192,7 +203,7 @@ func (s Source) Latest(ctx context.Context, c *http.Client) (Release, error) {
 	prefix := base.String() + "/" + s.Repo + "/releases/tag/"
 	tag, ok := strings.CutPrefix(loc, prefix)
 	if !ok || !tagRE.MatchString(tag) {
-		return Release{}, fmt.Errorf("%w: latest release points at %q, not %s<vYYYY.MM.DD>: %w", ErrRelease, loc, prefix, a.se)
+		return Release{}, fmt.Errorf("%w: latest release points at %q, not %s<vYYYY.MM.DD>: %w", ErrRelease, redact(loc), prefix, a.se)
 	}
 	return Release{Source: s, Tag: tag}, nil
 }
@@ -215,7 +226,10 @@ func ask(ctx context.Context, c *http.Client, u string) (answer, error) {
 	if err != nil {
 		return answer{}, err
 	}
-	resp, err := c.Do(req)
+	resp, err := do(*c, req)
+	if bl, ok := errors.AsType[*locationError](err); ok {
+		return answer{se: newStatusError(u, bl.resp), locErr: bl}, nil
+	}
 	if err != nil {
 		return answer{}, fmt.Errorf("mapread: latest release: %w", err)
 	}
@@ -244,7 +258,7 @@ func moved(base *url.URL, a answer) (string, error) {
 		repo, ok = strings.CutSuffix(repo, "/releases/latest")
 	}
 	if !ok || !validRepo(repo) {
-		return "", fmt.Errorf("%w: latest release moved to %q, not %s/<owner>/<name>/releases/latest: %w", ErrRelease, loc, base, a.se)
+		return "", fmt.Errorf("%w: latest release moved to %q, not %s/<owner>/<name>/releases/latest: %w", ErrRelease, redact(loc), base, a.se)
 	}
 	return repo, nil
 }
@@ -342,7 +356,10 @@ func get(ctx context.Context, c http.Client, policy func(*http.Request, []*http.
 	if err != nil {
 		return nil, err
 	}
-	resp, err := c.Do(req)
+	resp, err := do(c, req)
+	if bl, ok := errors.AsType[*locationError](err); ok {
+		return nil, newStatusError(at, bl.resp)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("mapread: %s: %w", u, err)
 	}
@@ -367,3 +384,44 @@ func get(ctx context.Context, c http.Client, policy func(*http.Request, []*http.
 	}
 	return body, nil
 }
+
+// do sends req through c with its transport behind locationGuard, and
+// redacts the URL net/http's *url.Error names (net/http quotes a refused
+// redirect's Location there).
+func do(c http.Client, req *http.Request) (*http.Response, error) {
+	c.Transport = locationGuard{rt: c.Transport}
+	resp, err := c.Do(req)
+	if ue, ok := errors.AsType[*url.Error](err); ok {
+		ue.URL = redact(ue.URL)
+	}
+	return resp, err
+}
+
+// locationGuard answers a 3xx whose Location does not parse with
+// *locationError, before net/http parses it and quotes it raw in its error
+// (net/http client.go, Client.do). A nil rt is http.DefaultTransport.
+type locationGuard struct{ rt http.RoundTripper }
+
+func (g locationGuard) RoundTrip(req *http.Request) (*http.Response, error) {
+	rt := g.rt
+	if rt == nil {
+		rt = http.DefaultTransport
+	}
+	resp, err := rt.RoundTrip(req)
+	if err != nil || resp.StatusCode < 300 || resp.StatusCode > 399 {
+		return resp, err
+	}
+	if loc := resp.Header.Get("Location"); loc != "" {
+		if _, perr := req.URL.Parse(loc); perr != nil {
+			_ = resp.Body.Close()
+			return nil, &locationError{resp: resp}
+		}
+	}
+	return resp, nil
+}
+
+// locationError is a 3xx whose Location does not parse; resp is that answer,
+// its body closed.
+type locationError struct{ resp *http.Response }
+
+func (*locationError) Error() string { return "redirect Location does not parse" }

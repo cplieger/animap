@@ -2,7 +2,7 @@
 
 mapread gives a Go program the anime id mapping in animap's `animap.json`: which AniDB episodes an AniList entry is, which episodes AniDB lists with their AniDB episode ids, where each lands on TheTVDB, and which TMDB movie it is.
 
-It reads, checks and downloads the version 2 file, and answers lookups over it in memory. It depends on two small libraries by the same author, [jsonx](https://github.com/cplieger/go/tree/main/jsonx) for capped streaming JSON and [httpclient/v2](https://github.com/cplieger/go/tree/httpclient/v2.0.0-dev.9/httpclient) for the redirect policy, needs Go 1.27.2 or later and is licensed under Apache-2.0.
+It reads, checks and downloads the version 2 file, and answers lookups over it in memory. It depends on two small libraries by the same author, [jsonx](https://github.com/cplieger/go/tree/main/jsonx) for capped streaming JSON and [httpclient/v2](https://github.com/cplieger/go/tree/httpclient/v2.0.0-dev.10/httpclient) for the redirect policy and retry rule, needs Go 1.27.5 or later and is licensed under Apache-2.0.
 
 ## Why use it
 
@@ -33,16 +33,23 @@ client := &http.Client{Timeout: time.Minute}
 
 rel, err := src.Latest(ctx, client)
 if err != nil {
-	return err
+	return err // keep the copy you hold and ask again at the next refresh
 }
-if rel.Tag == heldTag {
-	return nil // the copy you hold is the latest
+if rel.Tag == heldTag || rel.Tag == refusedTag {
+	return nil // the latest is the copy you hold, or a release refused before
 }
 got, err := rel.Fetch(ctx, client, mapread.DefaultLimits())
 if err != nil {
+	if mapread.Refusal(err) != nil {
+		refusedTag = rel.Tag // this release fails the same way every time
+	}
 	return err // keep the copy you hold
 }
 x := mapread.NewIndex(got.Document)
+if err := accept(x); err != nil { // your own checks
+	return err
+}
+heldTag = rel.Tag // the new copy replaces the held one only now
 
 e, ok := x.Entry(21) // AniList 21
 if ok {
@@ -52,7 +59,7 @@ if ok {
 }
 ```
 
-`Latest` reads only the redirect GitHub answers for the latest release, so comparing its tag with the one you hold costs one request, or two when the repository was transferred or renamed and its old name redirects to the new one. The package examples show `TVDBSeasons`, `AtTVDB`, `AtTVDBEpisodeID` and `Episode` over a small file, and `go test` keeps them true.
+`Latest` reads only the redirect GitHub answers for the latest release, so comparing its tag with the one you hold costs one request, or two when the repository was transferred or renamed and its old name redirects to the new one. Remember a tag as refused only when `Refusal` names a sentinel: a failed status, a failed transfer or a cancellation says nothing about the release, and the same tag may download at the next refresh. A rate-limited answer (`StatusError.RateLimited`) asks you to wait at least its `RetryAfterHint`. The package examples show `TVDBSeasons`, `AtTVDB`, `AtTVDBEpisodeID` and `Episode` over a small file, and `go test` keeps them true.
 
 ## How a lookup reads an episode
 
@@ -88,7 +95,8 @@ It does not check an entry's parts against its `ids.anidb`.
 - `Decode` reads a document under `Limits`: a zero field takes its `DefaultLimits()` value: 32 MiB, 131,072 rows per table, 256 KiB per row, and 2,097,152 AniDB episodes named by the entries' parts and as many named by the runs' `tmdb_movies`, counted once per movie. It refuses a document that is not UTF-8 with `ErrNotDocument`. `Encode` writes the canonical form. `ContentHash` is the SHA-256 of the version, attribution, anime and entries, so `generated_at` and `sources` never change it.
 - `Source.Latest` and `Release.Fetch` download and verify a release. `Fetched.Bytes` is the document's size as downloaded.
 - `NewIndex` and its lookups: `Entry`, `Anime`, `Episodes`, `Episode`, `Routes`, `Movies`, `OnTVDB`, `TVDBSeasons`, `AtTVDB`, `AtTVDBEpisodeID`, `AtTMDBMovie` and `Series`. `OnTVDB` reads one entry episode on TVDB, on each series it lands on and on its anime's own series, where an episode filed only elsewhere lands on no season; its `On` answers for any series, and an entry episode one of whose AniDB episodes has an `Unstated` statement reads as unstated on every series it does not land on, never as fully stated there, while one off TVDB reads as landing nowhere there. `TVDBSeasons` groups those readings on every series one of the entry's episodes names, counting every entry episode on each: an entry episode rests on a default on a season when any of its AniDB episodes lands there by default. `AtTVDBEpisodeID` finds every AniDB episode on the TVDB episode an id names, as `AtTVDB` does there. `Part.Identity` tells the part that is a whole anime.
-- Errors to match with `errors.Is`: `ErrVersion` (with `*VersionError` naming the version found, none for the earlier version 2 shape), `ErrNotDocument`, `ErrInvalid`, `ErrTooLarge`, `ErrChecksum`, `ErrRelease` and `ErrRedirect`. An empty, truncated or failed read matches none of them, and nor does an HTTP 408, 425, 429 or 5xx answer, so a caller can retry it. Every answer `Latest` or `Fetch` refuses for its HTTP status or its redirect carries a `*StatusError` with its URL and status code, for `errors.As`; a 200 answer refused for its content (`ErrChecksum`, `ErrTooLarge` or a decode error) carries none, and nor does a redirect whose `Location` net/http cannot parse, which fails inside net/http as its `*url.Error` and matches no error above.
+- Errors to match with `errors.Is`: `ErrVersion` (with `*VersionError` naming the version found, none for the earlier version 2 shape), `ErrNotDocument`, `ErrInvalid`, `ErrTooLarge`, `ErrChecksum`, `ErrRelease` and `ErrRedirect`. Each refuses the release or its document, and `Refusal` returns the one an error matches, the first of `ErrRedirect`, `ErrRelease`, `ErrChecksum`, `ErrVersion`, `ErrTooLarge`, `ErrNotDocument` and `ErrInvalid`, or nil. `ErrRelease` is a tag that is not a dated data release, a `Latest` 302 to anything else or with a `Location` that is missing or does not parse, and a repository move `Latest` cannot follow; `ErrRedirect` is a `Fetch` redirect to a host other than the source's and GitHub's asset hosts, or off HTTPS. Both carry the answer's `*StatusError`.
+- Every other failed HTTP status, a redirect `Fetch` did not follow included, is a plain `*StatusError` with its URL and code, for `errors.As`, and refuses nothing. `IsTransient` is true for a 408 and a 5xx other than 501, 505, 506, 508, 510 and 511, so httpclient's `IsTransient` retries it; `RateLimited` is true for a 429 and a 403 carrying `Retry-After` or `X-RateLimit-Remaining: 0`, as GitHub marks a rate limit, and neither is transient; `RetryAfterHint` is the wait such an answer names in `Retry-After` or `X-RateLimit-Reset`, at most 60 seconds. A 200 refused for its content, an empty, truncated or failed read and a cancellation carry no `*StatusError`, and only the content refusal matches a sentinel. A URL in an error has no userinfo, query or fragment, and a refused `Source.Base` is not quoted.
 
 Decoding holds the whole document and its index in memory: set `Limits.MaxDocumentBytes` to what your memory allows.
 
