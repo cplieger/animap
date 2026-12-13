@@ -81,6 +81,7 @@ var (
 	ErrChecksum    = errors.New("mapread: checksum mismatch")
 	ErrRelease     = errors.New("mapread: unexpected release answer")
 	ErrRedirect    = errors.New("mapread: redirect refused")
+	ErrProvenance  = errors.New("mapread: release not created by the publish workflow")
 )
 
 // VersionError is a document of another version; it matches ErrVersion.

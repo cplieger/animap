@@ -11,7 +11,7 @@ import (
 )
 
 // documentedRefusals is Refusal's godoc order.
-var documentedRefusals = []error{ErrRedirect, ErrRelease, ErrChecksum, ErrVersion, ErrTooLarge, ErrNotDocument, ErrInvalid}
+var documentedRefusals = []error{ErrProvenance, ErrRedirect, ErrRelease, ErrChecksum, ErrVersion, ErrTooLarge, ErrNotDocument, ErrInvalid}
 
 func TestRefusal(t *testing.T) {
 	other := errors.New("unrelated")

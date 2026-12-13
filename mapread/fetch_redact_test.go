@@ -108,6 +108,16 @@ func TestErrorsCarryNoSecrets(t *testing.T) {
 			want: ErrRedirect, refusal: ErrRedirect, at: cleanAsset, code: http.StatusFound,
 		},
 		{
+			name:    "a redirect refused on the release record",
+			replies: with(map[string]reply{recordURL: {status: http.StatusMovedPermanently, location: "https://" + userinfo + "example.org/r" + queryAndTag}}),
+			want:    ErrRedirect, refusal: ErrRedirect, at: recordURL, code: http.StatusMovedPermanently,
+		},
+		{
+			name:    "a status after a marked move of the release record",
+			replies: with(map[string]reply{recordURL: {status: http.StatusMovedPermanently, location: "https://" + userinfo + "api.github.com/repositories/1" + queryAndTag}}),
+			at:      "https://api.github.com/repositories/1", code: http.StatusNotFound,
+		},
+		{
 			name: "a transport failure after a marked redirect",
 			replies: with(map[string]reply{
 				doc:         {status: http.StatusFound, location: markedAsset},

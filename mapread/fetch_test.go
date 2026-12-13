@@ -18,9 +18,11 @@ import (
 	"testing"
 )
 
-// release is a fake GitHub: releases/latest answers with latest, and each
-// asset path with its body. An asset in cut declares that many bytes more
-// than it sends. It records every path asked.
+// release is a fake GitHub: releases/latest answers with latest, each
+// asset path with its body, and the REST API under /api/v3 with the
+// publish workflow's record of any tag no asset path overrides. A path in
+// cut declares that many bytes more than it sends. It records every path
+// asked.
 type release struct {
 	assets map[string]string
 	cut    map[string]int
@@ -38,6 +40,9 @@ func (f *release) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	body, ok := f.assets[r.URL.Path]
+	if !ok && strings.HasPrefix(r.URL.Path, "/api/v3/repos/") {
+		body, ok = published(r.URL.Path)
+	}
 	if !ok {
 		http.NotFound(w, r)
 		return
@@ -49,9 +54,24 @@ func (f *release) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 const (
-	tag       = "v2026.10.16"
-	assetPath = "/cplieger/animap/releases/download/" + tag + "/animap.json"
+	tag        = "v2026.10.16"
+	assetPath  = "/cplieger/animap/releases/download/" + tag + "/animap.json"
+	recordPath = "/repos/cplieger/animap/releases/tags/" + tag
+	recordURL  = "https://api.github.com" + recordPath
 )
+
+// recordOf is GitHub's REST API record of the release at tag, created by
+// login (https://docs.github.com/en/rest/releases/releases#get-a-release-by-tag-name).
+func recordOf(tag, login string) string {
+	return fmt.Sprintf(`{"url":"https://api.github.com/repos/cplieger/animap/releases/1","tag_name":%q,"author":{"login":%q,"type":"Bot"},"assets":[]}`, tag, login)
+}
+
+// published is the publish workflow's record of the release a
+// .../releases/tags/<tag> path names.
+func published(path string) (string, bool) {
+	_, tg, ok := strings.Cut(path, "/releases/tags/")
+	return recordOf(tg, "github-actions[bot]"), ok
+}
 
 func sidecar(body string) string {
 	sum := sha256.Sum256([]byte(body))
@@ -91,9 +111,9 @@ func TestLatestAndFetch(t *testing.T) {
 	if got.Bytes != int64(len(body)) {
 		t.Errorf("Fetch Bytes = %d, want the served body's %d", got.Bytes, len(body))
 	}
-	want := []string{"/cplieger/animap/releases/latest", assetPath + ".sha256", assetPath}
+	want := []string{"/cplieger/animap/releases/latest", "/api/v3" + recordPath, assetPath + ".sha256", assetPath}
 	if strings.Join(f.asked, " ") != strings.Join(want, " ") {
-		t.Errorf("asked %v, want %v: both assets at the tag", f.asked, want)
+		t.Errorf("asked %v, want %v: the record, then both assets at the tag", f.asked, want)
 	}
 }
 
@@ -218,8 +238,9 @@ type reply struct {
 	status   int
 }
 
-// network answers each URL with its reply and any other with a 404,
-// recording every URL asked. A real transport sets Response.Request;
+// network answers each URL with its reply, a release record on
+// api.github.com with the publish workflow's record, and any other with a
+// 404, recording every URL asked. A real transport sets Response.Request;
 // withRequest says whether this one does.
 type network struct {
 	replies     map[string]reply
@@ -232,6 +253,9 @@ func (n *network) RoundTrip(r *http.Request) (*http.Response, error) {
 	rp, ok := n.replies[r.URL.String()]
 	if !ok {
 		rp = reply{status: http.StatusNotFound}
+		if body, found := published(r.URL.Path); found && r.URL.Host == "api.github.com" && strings.HasPrefix(r.URL.Path, "/repos/") {
+			rp = reply{status: http.StatusOK, body: body}
+		}
 	}
 	if rp.err != nil {
 		return nil, rp.err
@@ -465,14 +489,19 @@ func TestLatestRefusesAMove(t *testing.T) {
 }
 
 // The release Latest returns across a move downloads from the new name,
-// and a release still naming the old one follows GitHub's 301 there.
+// and a release still naming the old one follows GitHub's 301s there: the
+// API's to the repository's id, the assets' to the new name.
 func TestFetchFromAMovedRepository(t *testing.T) {
 	const (
-		oldDoc = "https://github.com" + assetPath
-		newDoc = "https://github.com/neworg/animap/releases/download/" + tag + "/animap.json"
+		oldDoc    = "https://github.com" + assetPath
+		newDoc    = "https://github.com/neworg/animap/releases/download/" + tag + "/animap.json"
+		newRecord = "https://api.github.com/repos/neworg/animap/releases/tags/" + tag
+		idRecord  = "https://api.github.com/repositories/1/releases/tags/" + tag
 	)
 	body := encodeSample(t)
 	replies := map[string]reply{
+		recordURL:          {status: http.StatusMovedPermanently, location: idRecord},
+		idRecord:           {status: http.StatusOK, body: recordOf(tag, "github-actions[bot]")},
 		oldLatest:          {status: http.StatusMovedPermanently, location: movedLatest},
 		movedLatest:        {status: http.StatusFound, location: movedTag},
 		oldDoc + ".sha256": {status: http.StatusMovedPermanently, location: newDoc + ".sha256"},
@@ -490,7 +519,7 @@ func TestFetchFromAMovedRepository(t *testing.T) {
 		if got, err := rel.Fetch(t.Context(), c, DefaultLimits()); err != nil || got.Document == nil {
 			t.Errorf("Fetch = %+v, %v; want the document", got, err)
 		}
-		if want := []string{oldLatest, movedLatest, newDoc + ".sha256", newDoc}; !slices.Equal(n.asked, want) {
+		if want := []string{oldLatest, movedLatest, newRecord, newDoc + ".sha256", newDoc}; !slices.Equal(n.asked, want) {
 			t.Errorf("asked %v, want %v", n.asked, want)
 		}
 	})
@@ -500,7 +529,7 @@ func TestFetchFromAMovedRepository(t *testing.T) {
 		if got, err := rel.Fetch(t.Context(), &http.Client{Transport: n}, DefaultLimits()); err != nil || got.Document == nil {
 			t.Errorf("Fetch = %+v, %v; want the document", got, err)
 		}
-		if want := []string{oldDoc + ".sha256", newDoc + ".sha256", oldDoc, newDoc}; !slices.Equal(n.asked, want) {
+		if want := []string{recordURL, idRecord, oldDoc + ".sha256", newDoc + ".sha256", oldDoc, newDoc}; !slices.Equal(n.asked, want) {
 			t.Errorf("asked %v, want %v", n.asked, want)
 		}
 	})
@@ -608,7 +637,7 @@ func TestFetchFailedTransfer(t *testing.T) {
 	const doc = "https://github.com" + assetPath
 	body := encodeSample(t)
 	errDown := errors.New("connection reset")
-	for _, at := range []string{doc + ".sha256", doc} {
+	for _, at := range []string{recordURL, doc + ".sha256", doc} {
 		t.Run("no response for "+at, func(t *testing.T) {
 			n := &network{replies: map[string]reply{doc + ".sha256": {status: http.StatusOK, body: sidecar(body)}, doc: {status: http.StatusOK, body: body}}}
 			n.replies[at] = reply{err: errDown}
@@ -621,7 +650,7 @@ func TestFetchFailedTransfer(t *testing.T) {
 			}
 		})
 	}
-	for _, path := range []string{assetPath + ".sha256", assetPath} {
+	for _, path := range []string{"/api/v3" + recordPath, assetPath + ".sha256", assetPath} {
 		t.Run("a body cut at "+path, func(t *testing.T) {
 			f := &release{assets: map[string]string{assetPath: body, assetPath + ".sha256": sidecar(body)}, cut: map[string]int{path: 10}}
 			src, c := serve(t, f)

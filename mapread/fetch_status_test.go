@@ -38,6 +38,7 @@ func requests(t *testing.T) []request {
 			_, err := (Source{Repo: "cplieger/animap"}).Latest(t.Context(), &http.Client{Transport: &network{replies: map[string]reply{oldLatest: rp}}})
 			return err
 		}},
+		{name: "release record", url: recordURL, run: fetch(recordURL)},
 		{name: "sidecar", url: doc + ".sha256", run: fetch(doc + ".sha256")},
 		{name: "asset", url: doc, run: fetch(doc)},
 	}

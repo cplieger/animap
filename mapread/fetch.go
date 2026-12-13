@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -129,7 +130,19 @@ var (
 // assetHosts serve release assets after github.com redirects a download.
 var assetHosts = []string{"release-assets.githubusercontent.com", "objects.githubusercontent.com"}
 
-const maxSidecarBytes = 1 << 10
+const (
+	maxSidecarBytes = 1 << 10
+	maxRecordBytes  = 1 << 20
+)
+
+// publisher is the author GitHub's API reports for a release created with a
+// workflow's GITHUB_TOKEN. A login decides alone: an account login holds
+// only letters, digits and hyphens, and the github-actions app is GitHub's.
+const publisher = "github-actions[bot]"
+
+// apiHeader asks for the REST API's JSON at the version the release record
+// was read from (https://docs.github.com/en/rest/about-the-rest-api/api-versions).
+var apiHeader = http.Header{"Accept": {"application/vnd.github+json"}, "X-Github-Api-Version": {"2022-11-28"}}
 
 func (s Source) base() (*url.URL, error) {
 	b := s.Base
@@ -271,14 +284,14 @@ func location(a answer) (string, error) {
 	return a.loc, nil
 }
 
-// Fetch downloads r's animap.json and its .sha256 sidecar, both at r.Tag,
-// checks the body against the sidecar and decodes it under lim. Redirects
-// are followed only over HTTPS to the Source's host and GitHub's asset
-// hosts; another is ErrRedirect wrapping the redirect's *StatusError. Any
-// other answer but 200 is a plain *StatusError. A tag that is not a dated
-// data release's is ErrRelease, a mismatched or malformed sidecar
-// ErrChecksum, a body over lim.MaxDocumentBytes ErrTooLarge. c must not be
-// nil; its CheckRedirect is not used.
+// Fetch reads r's record on GitHub's REST API, then its animap.json and .sha256
+// sidecar, and decodes the verified body under lim. It refuses a release not
+// created by github-actions[bot] with ErrProvenance, asking for no asset; an
+// undated tag or another release's record with ErrRelease; a bad sidecar with
+// ErrChecksum; a body over lim.MaxDocumentBytes with ErrTooLarge; a redirect
+// off HTTPS, or off the API's host for the record and the Source's and GitHub's
+// asset hosts for an asset, with ErrRedirect. Any other failed answer is a
+// plain *StatusError. c must not be nil; its CheckRedirect is not used.
 func (r Release) Fetch(ctx context.Context, c *http.Client, lim Limits) (Fetched, error) {
 	if c == nil {
 		return Fetched{}, errors.New("mapread: Fetch needs an HTTP client")
@@ -290,10 +303,14 @@ func (r Release) Fetch(ctx context.Context, c *http.Client, lim Limits) (Fetched
 	if !tagRE.MatchString(r.Tag) {
 		return Fetched{}, fmt.Errorf("%w: tag %q is not a dated data release", ErrRelease, r.Tag)
 	}
+	err = r.provenance(ctx, *c, base)
+	if err != nil {
+		return Fetched{}, err
+	}
 	lim = lim.orDefault()
-	policy := redirects(base.Hostname())
+	policy := redirects(append([]string{base.Hostname()}, assetHosts...))
 	asset := base.String() + "/" + r.Source.Repo + "/releases/download/" + r.Tag + "/animap.json"
-	side, err := get(ctx, *c, policy, asset+".sha256", maxSidecarBytes, ErrChecksum)
+	side, err := get(ctx, *c, policy, asset+".sha256", nil, maxSidecarBytes, ErrChecksum)
 	if err != nil {
 		return Fetched{}, err
 	}
@@ -305,7 +322,7 @@ func (r Release) Fetch(ctx context.Context, c *http.Client, lim Limits) (Fetched
 	if _, hexErr := hex.Decode(want[:], m[1]); hexErr != nil {
 		return Fetched{}, fmt.Errorf("%w: %w", ErrChecksum, hexErr)
 	}
-	body, err := get(ctx, *c, policy, asset, lim.MaxDocumentBytes, ErrTooLarge)
+	body, err := get(ctx, *c, policy, asset, nil, lim.MaxDocumentBytes, ErrTooLarge)
 	if err != nil {
 		return Fetched{}, err
 	}
@@ -319,8 +336,40 @@ func (r Release) Fetch(ctx context.Context, c *http.Client, lim Limits) (Fetched
 	return Fetched{Document: doc, Bytes: int64(len(body)), SHA256: want}, nil
 }
 
-func redirects(baseHost string) func(*http.Request, []*http.Request) error {
-	policy := httpclient.RedirectPolicy(httpclient.WithAllowedHosts(append([]string{baseHost}, assetHosts...)...))
+// provenance refuses r unless its record names r.Tag and publisher as its
+// author, read from api.github.com for github.com, else from GitHub
+// Enterprise Server's /api/v3 on base, following redirects on that host
+// only (https://docs.github.com/en/rest/releases/releases#get-a-release-by-tag-name).
+func (r Release) provenance(ctx context.Context, c http.Client, base *url.URL) error {
+	api := base.JoinPath("api", "v3")
+	if base.Host == "github.com" {
+		api = &url.URL{Scheme: "https", Host: "api.github.com"}
+	}
+	u := api.String() + "/repos/" + r.Source.Repo + "/releases/tags/" + r.Tag
+	body, err := get(ctx, c, redirects([]string{api.Hostname()}), u, apiHeader, maxRecordBytes, ErrRelease)
+	if err != nil {
+		return err
+	}
+	var rec struct {
+		TagName string `json:"tag_name"`
+		Author  struct {
+			Login string `json:"login"`
+		} `json:"author"`
+	}
+	if err := json.Unmarshal(body, &rec); err != nil {
+		return fmt.Errorf("%w: %s's release record: %w", ErrRelease, r.Tag, err)
+	}
+	if rec.TagName != r.Tag {
+		return fmt.Errorf("%w: %s's release record names tag %.64q", ErrRelease, r.Tag, rec.TagName)
+	}
+	if rec.Author.Login != publisher {
+		return fmt.Errorf("%w: %s was created by %.64q", ErrProvenance, r.Tag, rec.Author.Login)
+	}
+	return nil
+}
+
+func redirects(hosts []string) func(*http.Request, []*http.Request) error {
+	policy := httpclient.RedirectPolicy(httpclient.WithAllowedHosts(hosts...))
 	return func(req *http.Request, via []*http.Request) error {
 		// httpclient refuses only the https-to-http downgrade, and a caller's
 		// transport may serve another scheme.
@@ -338,10 +387,11 @@ func redirects(baseHost string) func(*http.Request, []*http.Request) error {
 	}
 }
 
-// get reads one asset of at most limit bytes through c under policy,
-// refusing a longer one with over. Any answer but 200, a 3xx the client did
-// not follow included, is the *StatusError of the URL that gave it.
-func get(ctx context.Context, c http.Client, policy func(*http.Request, []*http.Request) error, u string, limit int64, over error) ([]byte, error) {
+// get reads one body of at most limit bytes through c under policy, asked
+// with header, refusing a longer one with over. Any answer but 200, a 3xx
+// the client did not follow included, is the *StatusError of the URL that
+// gave it.
+func get(ctx context.Context, c http.Client, policy func(*http.Request, []*http.Request) error, u string, header http.Header, limit int64, over error) ([]byte, error) {
 	// at is the last URL the policy let the client follow, which is the one
 	// that answered: Response.Request may be unset.
 	at := u
@@ -355,6 +405,9 @@ func get(ctx context.Context, c http.Client, policy func(*http.Request, []*http.
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, http.NoBody)
 	if err != nil {
 		return nil, err
+	}
+	if header != nil {
+		req.Header = header.Clone()
 	}
 	resp, err := do(c, req)
 	if bl, ok := errors.AsType[*locationError](err); ok {
