@@ -76,7 +76,7 @@ func (e *ShrinkError) Error() string {
 }
 
 // Unwrap returns ErrShrunk.
-func (e *ShrinkError) Unwrap() error { return ErrShrunk }
+func (*ShrinkError) Unwrap() error { return ErrShrunk }
 
 // populations lists Census's fields in order under their JSON member names;
 // a test holds the names to the struct's tags, since census.json is a format.
