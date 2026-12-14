@@ -2,8 +2,10 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
@@ -40,14 +42,23 @@ func fresh(t *testing.T) *mapread.Document {
 	return doc
 }
 
+// write writes doc as an export: animap.json and its sidecar beside it.
 func write(t *testing.T, doc *mapread.Document) string {
 	t.Helper()
 	b, err := mapread.Encode(doc)
 	if err != nil {
 		t.Fatal(err)
 	}
+	return writeExport(t, b)
+}
+
+func writeExport(t *testing.T, b []byte) string {
+	t.Helper()
 	path := filepath.Join(t.TempDir(), "animap.json")
 	if err := os.WriteFile(path, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path+".sha256", mapread.Sidecar(sha256.Sum256(b)), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	return path
@@ -61,7 +72,19 @@ func noFloors(t *testing.T) {
 	t.Cleanup(func() { release.Floors = saved })
 }
 
+// verify runs verify, passing -sidecar <in>.sha256 when args name -in and
+// no -sidecar.
 func verify(t *testing.T, args ...string) (verdict, error) {
+	t.Helper()
+	if i := slices.Index(args, "-in"); i >= 0 && i+1 < len(args) && !slices.Contains(args, "-sidecar") {
+		args = append(args, "-sidecar", args[i+1]+".sha256")
+	}
+	return verifyExactly(t, args...)
+}
+
+// verifyExactly runs verify with args as given, failing the test when a
+// failed verify printed anything.
+func verifyExactly(t *testing.T, args ...string) (verdict, error) {
 	t.Helper()
 	var out bytes.Buffer
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -235,8 +258,9 @@ func TestVerifyExtinctionRefusedEvenWithTheOverride(t *testing.T) {
 }
 
 func TestVerifyRefuses(t *testing.T) {
-	broken := filepath.Join(t.TempDir(), "broken.json")
-	if err := os.WriteFile(broken, []byte(`{"version":2,"generated_at":`), 0o600); err != nil {
+	broken := writeExport(t, []byte(`{"version":2,"generated_at":`))
+	earlier, err := os.ReadFile(earlierFixture)
+	if err != nil {
 		t.Fatal(err)
 	}
 	in := write(t, fresh(t))
@@ -244,8 +268,9 @@ func TestVerifyRefuses(t *testing.T) {
 		want error
 		args []string
 	}{
-		"an export in the earlier shape": {mapread.ErrVersion, []string{"-in", earlierFixture}},
+		"an export in the earlier shape": {mapread.ErrVersion, []string{"-in", writeExport(t, earlier)}},
 		"a missing export":               {os.ErrNotExist, []string{"-in", filepath.Join(t.TempDir(), "absent.json")}},
+		"an export that does not decode": {nil, []string{"-in", broken}},
 		"an unreadable previous release": {nil, []string{"-in", in, "-previous", broken}},
 		"no command":                     {errUsage, nil},
 		"no -in":                         {errUsage, []string{}},
@@ -266,5 +291,128 @@ func TestVerifyRefuses(t *testing.T) {
 	}
 	if err := run([]string{"build"}, io.Discard, slog.Default(), now); !errors.Is(err, errUsage) {
 		t.Errorf("an unknown command = %v, want errUsage", err)
+	}
+}
+
+func TestVerifyChecksTheSidecar(t *testing.T) {
+	noFloors(t)
+	b, err := mapread.Encode(fresh(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := writeExport(t, b)
+	line := fmt.Sprintf("%x  animap.json", sha256.Sum256(b))
+	for name, tc := range map[string]struct {
+		want    error
+		sidecar string
+	}{
+		"the export's line":   {nil, line + "\n"},
+		"no final newline":    {nil, line},
+		"another file's line": {mapread.ErrChecksum, string(mapread.Sidecar(sha256.Sum256([]byte("other"))))},
+		"binary mode":         {mapread.ErrChecksum, strings.Replace(line, "  ", " *", 1) + "\n"},
+		"two lines":           {mapread.ErrChecksum, line + "\n" + line + "\n"},
+		"CRLF":                {mapread.ErrChecksum, line + "\r\n"},
+		"upper case":          {mapread.ErrChecksum, strings.ToUpper(line[:64]) + line[64:] + "\n"},
+		"no file name":        {mapread.ErrChecksum, line[:64] + "\n"},
+		"empty":               {mapread.ErrChecksum, ""},
+		"over 1 KiB":          {mapread.ErrChecksum, line + "\n" + strings.Repeat(" ", 1<<10)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			sidecar := filepath.Join(t.TempDir(), "animap.json.sha256")
+			if err := os.WriteFile(sidecar, []byte(tc.sidecar), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			_, err := verify(t, "-in", in, "-sidecar", sidecar)
+			if tc.want == nil {
+				if err != nil {
+					t.Errorf("verify = %v, want accepted", err)
+				}
+				return
+			}
+			if !errors.Is(err, tc.want) || !strings.Contains(err.Error(), sidecar) {
+				t.Errorf("verify = %v, want %v naming %s", err, tc.want, sidecar)
+			}
+		})
+	}
+	if _, err := verify(t, "-in", in, "-sidecar", filepath.Join(t.TempDir(), "absent.sha256")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("verify with a missing sidecar = %v, want os.ErrNotExist", err)
+	}
+	if _, err := verifyExactly(t, "-in", in); !errors.Is(err, errUsage) {
+		t.Errorf("verify with no -sidecar = %v, want errUsage", err)
+	}
+}
+
+// An export over mapread's document cap is refused before its sidecar is
+// read or its bytes hashed.
+func TestVerifyRefusesAnExportOverTheCap(t *testing.T) {
+	in := filepath.Join(t.TempDir(), "animap.json")
+	if err := os.WriteFile(in, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(in, mapread.DefaultLimits().MaxDocumentBytes+1); err != nil {
+		t.Fatal(err)
+	}
+	_, err := verify(t, "-in", in, "-sidecar", filepath.Join(t.TempDir(), "absent.sha256"))
+	if !errors.Is(err, mapread.ErrTooLarge) || !strings.Contains(err.Error(), in) {
+		t.Errorf("verify = %v, want ErrTooLarge naming %s", err, in)
+	}
+}
+
+func TestVerifyWritesTheReleaseSidecar(t *testing.T) {
+	noFloors(t)
+	b, err := mapread.Encode(fresh(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := writeExport(t, b)
+	sum := sha256.Sum256(b)
+	// The export's sidecar without its final newline: the release's is
+	// still the canonical line.
+	if err := os.WriteFile(in+".sha256", mapread.Sidecar(sum)[:len(mapread.Sidecar(sum))-1], 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(t.TempDir(), "release.sha256")
+	if _, err := verify(t, "-in", in, "-write-sidecar", out); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := fmt.Sprintf("%x  animap.json\n", sum); string(got) != want || !bytes.Equal(got, mapread.Sidecar(sum)) {
+		t.Errorf("the written sidecar = %q, want %q", got, want)
+	}
+
+	if _, err := verify(t, "-in", in, "-write-sidecar", filepath.Join(t.TempDir(), "absent", "release.sha256")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("verify writing into a missing directory = %v, want os.ErrNotExist", err)
+	}
+}
+
+// A refused verify writes no sidecar.
+func TestVerifyRefusedWritesNoSidecar(t *testing.T) {
+	stale := fresh(t)
+	stale.GeneratedAt = "2026-10-01T00:00:00Z"
+	shrunk := fresh(t)
+	shrunk.Entries = slices.Delete(shrunk.Entries, 0, 2)
+	prev := write(t, fresh(t))
+	in := write(t, fresh(t))
+	badSidecar := filepath.Join(t.TempDir(), "bad.sha256")
+	if err := os.WriteFile(badSidecar, mapread.Sidecar(sha256.Sum256([]byte("other"))), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for name, args := range map[string][]string{
+		"stale":           {"-in", write(t, stale), "-previous", prev},
+		"shrunk":          {"-in", write(t, shrunk), "-previous", prev},
+		"a wrong sidecar": {"-in", in, "-sidecar", badSidecar, "-previous", prev},
+	} {
+		t.Run(name, func(t *testing.T) {
+			out := filepath.Join(t.TempDir(), "release.sha256")
+			if _, err := verify(t, append(args, "-write-sidecar", out)...); err == nil {
+				t.Fatal("verify passed, want refused")
+			}
+			if _, err := os.Stat(out); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("a refused verify left %s: %v", out, err)
+			}
+		})
 	}
 }
