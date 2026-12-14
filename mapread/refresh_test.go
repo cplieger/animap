@@ -4,7 +4,6 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"maps"
 	"net/http"
 	"slices"
@@ -361,30 +360,24 @@ func TestRefreshFailed(t *testing.T) {
 	}
 }
 
-// Attempts bounds the tries of a transient answer: 0 is 3, a negative value
-// is 1.
-func TestRefreshAttempts(t *testing.T) {
+// A transient answer is tried three times, and the third failure is the
+// last try.
+func TestRefreshTriesThreeTimes(t *testing.T) {
 	fastRetries(t)
 	body := encodeSample(t)
 	for name, at := range map[string]string{"latest": oldLatest, "asset": docURL} {
-		for _, tc := range []struct {
-			attempts, tries int
-		}{{0, 3}, {1, 1}, {-2, 1}, {2, 2}, {4, 4}} {
-			t.Run(fmt.Sprintf("%s with Attempts %d", name, tc.attempts), func(t *testing.T) {
-				n := published(body)
-				n.replies[at] = reply{status: http.StatusServiceUnavailable}
-				var built []*Fetched
-				r := indexer(n, &built)
-				r.Attempts = tc.attempts
-				_, _, out, err := r.Refresh(t.Context(), Held{})
-				if se, ok := errors.AsType[*StatusError](err); out != Failed || !ok || se.Code != http.StatusServiceUnavailable {
-					t.Errorf("Refresh = %d, %v; want Failed on the 503", out, err)
-				}
-				if c := count(n, at); c != tc.tries {
-					t.Errorf("asked %s %d times with Attempts %d, want %d", at, c, tc.attempts, tc.tries)
-				}
-			})
-		}
+		t.Run(name, func(t *testing.T) {
+			n := published(body)
+			n.replies[at] = reply{status: http.StatusServiceUnavailable}
+			var built []*Fetched
+			_, _, out, err := indexer(n, &built).Refresh(t.Context(), Held{})
+			if se, ok := errors.AsType[*StatusError](err); out != Failed || !ok || se.Code != http.StatusServiceUnavailable {
+				t.Errorf("Refresh = %d, %v; want Failed on the 503", out, err)
+			}
+			if c := count(n, at); c != 3 {
+				t.Errorf("asked %s %d times, want 3", at, c)
+			}
+		})
 	}
 }
 

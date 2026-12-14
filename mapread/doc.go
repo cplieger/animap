@@ -14,7 +14,8 @@
 // TVDB order. The README states the reading rule every lookup applies.
 //
 // A Refresher keeps a caller's value on the newest release its Build
-// accepts, remembering each refusal per Reader. CensusOf counts a
+// accepts, trying each request up to three times on a transient answer
+// and remembering each refusal per Reader. CensusOf counts a
 // document's populations, and CheckShrink and CheckFloors judge a new
 // release's census before it is published.
 package mapread
