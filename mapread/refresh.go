@@ -103,10 +103,10 @@ type Refresher[T any] struct {
 	Source  Source
 	BuildID string
 	Limits  Limits
-	// Attempts bounds the tries of one request a transient answer fails;
-	// 0 is 3, and a negative value is 1.
-	Attempts int
 }
+
+// tries bounds the tries of one request a transient answer fails.
+const tries = 3
 
 // retryBaseDelay is the first wait between tries; a variable so tests can
 // shorten it.
@@ -124,7 +124,7 @@ func (r *Refresher[T]) Reader() Reader {
 // Refresh checks the latest release against held and returns the Held to
 // keep, the new value when out is Loaded, and the cause for any outcome
 // but Unchanged and Loaded. Failed and StillRefused return held itself.
-// Each request is tried up to Attempts times; a refusal and a rate limit
+// Each request is tried up to three times; a refusal and a rate limit
 // are not retried. No error it returns carries any part of a request URL,
 // and it returns once ctx ends, a wait between tries included. It keeps no
 // state, logs nothing and is safe for concurrent use.
@@ -132,7 +132,7 @@ func (r *Refresher[T]) Refresh(ctx context.Context, held Held) (next Held, value
 	if bad := r.check(); bad != nil {
 		return held, value, Failed, bad
 	}
-	rel, err := retry(ctx, r.Attempts, func(ctx context.Context) (Release, error) { return r.Source.Latest(ctx, r.Client) })
+	rel, err := retry(ctx, func(ctx context.Context) (Release, error) { return r.Source.Latest(ctx, r.Client) })
 	if err != nil {
 		return held, value, Failed, refreshErr(ctx, "latest release", err)
 	}
@@ -143,7 +143,7 @@ func (r *Refresher[T]) Refresh(ctx context.Context, held Held) (next Held, value
 	if p := held.Refused; p != nil && p.Tag == rel.Tag && p.Reader == reader {
 		return held, value, StillRefused, &RefusedError{Tag: rel.Tag, Reason: p.Reason}
 	}
-	f, err := retry(ctx, r.Attempts, func(ctx context.Context) (Fetched, error) { return rel.fetch(ctx, r.Client, r.Limits) })
+	f, err := retry(ctx, func(ctx context.Context) (Fetched, error) { return rel.fetch(ctx, r.Client, r.Limits) })
 	if err != nil {
 		if s := Refusal(err); s != nil {
 			next = Held{Tag: held.Tag, Refused: &Refused{Tag: rel.Tag, Reason: reasonOf(s), Reader: reader}}
@@ -176,17 +176,14 @@ func (r *Refresher[T]) check() error {
 
 // retry runs fn through httpclient.Do; a refusal answers the same way every
 // time, so it is never retried even when it wraps a transient status.
-func retry[V any](ctx context.Context, attempts int, fn func(context.Context) (V, error)) (V, error) {
-	if attempts == 0 {
-		attempts = 3
-	}
+func retry[V any](ctx context.Context, fn func(context.Context) (V, error)) (V, error) {
 	return httpclient.Do(ctx, func(ctx context.Context) (V, error) {
 		v, err := fn(ctx)
 		if Refusal(err) != nil {
 			err = httpclient.Permanent(err)
 		}
 		return v, err
-	}, httpclient.WithMaxAttempts(attempts), httpclient.WithBaseDelay(retryBaseDelay), httpclient.WithLogger(quiet))
+	}, httpclient.WithMaxAttempts(tries), httpclient.WithBaseDelay(retryBaseDelay), httpclient.WithLogger(quiet))
 }
 
 // refreshError is a Refresh failure built only from values mapread owns,
