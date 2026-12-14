@@ -2,9 +2,14 @@ package mapread_test
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"os"
+	"sync/atomic"
+	"time"
 
 	"github.com/cplieger/animap/mapread"
 )
@@ -107,4 +112,47 @@ func ExampleRefusal() {
 	// remember the tag as refused: mapread: checksum mismatch
 	// try again at the next refresh: https://github.com/cplieger/animap/releases/latest answered HTTP 503
 	// try again at the next refresh: context deadline exceeded
+}
+
+// current is the index an app serves its lookups from.
+var current atomic.Pointer[mapread.Index]
+
+// A daily loop keeps the served index on the newest release this build
+// accepts. It persists Held, so a restart neither retries a refused release
+// nor, once it has loaded the held release's value from its own cache,
+// downloads that release again.
+func ExampleRefresher() {
+	r := &mapread.Refresher[*mapread.Index]{
+		Client:  &http.Client{Timeout: 2 * time.Minute},
+		Build:   func(f *mapread.Fetched) (*mapread.Index, error) { return mapread.NewIndex(f.Document), nil },
+		BuildID: "myapp 1.4.0",
+	}
+	var held mapread.Held
+	if b, err := os.ReadFile("held.json"); err == nil {
+		_ = json.Unmarshal(b, &held)
+	}
+	if current.Load() == nil {
+		held.Tag = "" // nothing cached: load the latest release even if it is the held one
+	}
+	tick := time.NewTicker(24 * time.Hour)
+	defer tick.Stop()
+	for ; ; <-tick.C {
+		next, v, out, err := r.Refresh(context.Background(), held)
+		switch out {
+		case mapread.Loaded:
+			current.Store(v)
+		case mapread.Rejected, mapread.StillRefused:
+			log.Printf("staying on %q: %v", next.Tag, err)
+		case mapread.Failed:
+			if se, ok := errors.AsType[*mapread.StatusError](err); ok && se.RateLimited() {
+				log.Printf("rate limited, the server asks for %v: %v", se.RetryAfterHint(), err)
+			} else {
+				log.Printf("refresh failed, keeping %q: %v", next.Tag, err)
+			}
+		}
+		held = next
+		if b, err := json.Marshal(held); err == nil {
+			_ = os.WriteFile("held.json", b, 0o600)
+		}
+	}
 }
