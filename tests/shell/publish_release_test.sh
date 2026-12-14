@@ -45,7 +45,7 @@ if [ "$_rc" -ne 0 ] || ! cmp -s "$EXPORT_DIR/animap.json" "$STUB_DIR/export/anim
   report
   exit 1
 fi
-ok "precondition: the download step fetches and checks the export"
+ok "precondition: the download step fetches the export"
 [ "$(grep -c '^gh ' "$STUB_LOG")" -eq 2 ] && ! logged '^gh .*\[(public|none)\]$' && ! logged '^(go|curl|cosign) ' && [ ! -e "$STUB_DIR/leaked" ] \
   && ok "the download step calls gh twice, both with the export token, and no other command sees it" \
   || no "download step calls" "log=$_log"
@@ -68,6 +68,20 @@ notes=$(cat "$STUB_DIR/notes.created" 2>/dev/null)
   && [[ "$notes" != *"overridden"* ]] \
   && ok "the notes open with the content hash, revision and dump date lines, then the census, notice and verification" \
   || no "release notes" "notes=$notes"
+
+# The export's sidecar may omit its final newline; the released one is the
+# canonical line verify wrote, and only verify reads the export's.
+printf '%s' "$(cat "$STUB_DIR/export/animap.json.sha256")" >"$STUB_DIR/export/animap.json.sha256"
+download_step
+release_step
+(cd "$STUB_DIR/export" && "$SHA256SUM" animap.json >animap.json.sha256)
+want_sidecar=$(cd "$STUB_DIR/export" && "$SHA256SUM" animap.json)
+[ "$_rc" -eq 0 ] && [ -e "$STUB_DIR/created" ] && cmp -s "$STUB_DIR/sidecar.created" "$STUB_DIR/sidecar.written" \
+  && printf '%s\n' "$want_sidecar" | cmp -s - "$STUB_DIR/sidecar.created" \
+  && cmp -s "$STUB_DIR/sidecar.given" "$EXPORT_DIR/animap.json.sha256" \
+  && ok "the released animap.json.sha256 is the line verify wrote, not the export's own" \
+  || no "released sidecar" "rc=$_rc err=$_err log=$_log"
+download_step
 
 released_today() {
   printf '%s\n' "$SHA" >"$STUB_DIR/tags/v2026.10.21-.object.sha"
@@ -96,9 +110,17 @@ BEFORE_PUBLISH=bad_day release_step
 # --- 3. a failed step publishes nothing ----------------------------------------
 no_export() { rm -f "$EXPORT_DIR/animap.json"; }
 BEFORE_PUBLISH=no_export release_step
-[ "$_rc" -ne 0 ] && [ ! -e "$STUB_DIR/created" ] && ! logged '^go ' \
+[ "$_rc" -ne 0 ] && [ ! -e "$STUB_DIR/created" ] && ! logged '^cosign ' && ! logged '/git/ref' \
   && ok "a release step with no downloaded export publishes nothing" \
   || no "no export" "rc=$_rc err=$_err log=$_log"
+download_step
+
+no_sidecar() { rm -f "$EXPORT_DIR/animap.json.sha256"; }
+BEFORE_PUBLISH=no_sidecar release_step
+[ "$_rc" -ne 0 ] && [ ! -e "$STUB_DIR/created" ] && ! logged '^cosign ' && ! logged '/git/ref' \
+  && ok "a release step with no downloaded checksum file publishes nothing" \
+  || no "no sidecar" "rc=$_rc err=$_err log=$_log"
+download_step
 
 publish GH_TOKEN="$PUBLIC_TOKEN" -- release
 [ "$_rc" -eq 2 ] && [ -z "$_log" ] && [ "$_err" = "usage: publish.sh [download DIR | release DIR]" ] \
