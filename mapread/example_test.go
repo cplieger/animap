@@ -123,6 +123,7 @@ var current atomic.Pointer[mapread.Index]
 // downloads that release again.
 func ExampleRefresher() {
 	r := &mapread.Refresher[*mapread.Index]{
+		Source:  mapread.Source{Repo: "cplieger/animap"},
 		Client:  &http.Client{Timeout: 2 * time.Minute},
 		Build:   func(f *mapread.Fetched) (*mapread.Index, error) { return mapread.NewIndex(f.Document), nil },
 		BuildID: "myapp 1.4.0",
