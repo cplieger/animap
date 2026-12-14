@@ -2,7 +2,6 @@ package release
 
 import (
 	"encoding/json"
-	"errors"
 	"maps"
 	"os"
 	"reflect"
@@ -35,54 +34,6 @@ func sample() *mapread.Document {
 			{AniListID: 3},
 			{AniListID: 4, IDs: &mapread.IDs{MAL: []int{7}}, Parts: []mapread.Part{{AniDBID: 9, Kind: mapread.Regular}}},
 		},
-	}
-}
-
-func TestCensus(t *testing.T) {
-	want := Populations{Entries: 3, EntriesWithParts: 2, RowsOnTVDB: 2, EpisodesOnTVDB: 11, EpisodesWithMovies: 2, AniDBEpisodeIDs: 10}
-	if got := Census(sample()); got != want {
-		t.Errorf("Census = %+v, want %+v", got, want)
-	}
-}
-
-func TestCoverage(t *testing.T) {
-	prev := Populations{Entries: 100, EntriesWithParts: 100, RowsOnTVDB: 100, EpisodesOnTVDB: 100, EpisodesWithMovies: 100, AniDBEpisodeIDs: 100}
-	for name, tc := range map[string]struct {
-		edit   func(p *Populations)
-		accept bool
-		ok     bool
-	}{
-		"unchanged":                      {edit: func(*Populations) {}, ok: true},
-		"at 90%":                         {edit: func(p *Populations) { p.EpisodesWithMovies = 90 }, ok: true},
-		"below 90%":                      {edit: func(p *Populations) { p.RowsOnTVDB = 89 }},
-		"below 90% accepted":             {edit: func(p *Populations) { p.RowsOnTVDB = 89 }, accept: true, ok: true},
-		"extinct":                        {edit: func(p *Populations) { p.AniDBEpisodeIDs = 0 }},
-		"extinct with -accept-shrink":    {edit: func(p *Populations) { p.EntriesWithParts = 0 }, accept: true},
-		"grown":                          {edit: func(p *Populations) { p.Entries = 1000 }, ok: true},
-		"each population: the last one":  {edit: func(p *Populations) { p.AniDBEpisodeIDs = 89 }},
-		"each population: the first one": {edit: func(p *Populations) { p.Entries = 89 }},
-	} {
-		t.Run(name, func(t *testing.T) {
-			cur := prev
-			tc.edit(&cur)
-			if err := Coverage(&prev, cur, tc.accept); (err == nil) != tc.ok || err != nil && !errors.Is(err, ErrCoverage) {
-				t.Errorf("Coverage = %v, want ok %t", err, tc.ok)
-			}
-		})
-	}
-}
-
-func TestCoverageFloors(t *testing.T) {
-	at := Floors
-	if err := Coverage(nil, at, false); err != nil {
-		t.Errorf("Coverage at the floors = %v, want accepted", err)
-	}
-	below := Floors
-	below.EpisodesWithMovies--
-	for _, accept := range []bool{false, true} {
-		if err := Coverage(nil, below, accept); !errors.Is(err, ErrCoverage) || !strings.Contains(err.Error(), "episodes_with_movies is 1399, below the floor 1400") {
-			t.Errorf("Coverage one below a floor (accept %t) = %v, want ErrCoverage naming it", accept, err)
-		}
 	}
 }
 

@@ -57,7 +57,7 @@ func write(t *testing.T, doc *mapread.Document) string {
 func noFloors(t *testing.T) {
 	t.Helper()
 	saved := release.Floors
-	release.Floors = release.Populations{}
+	release.Floors = mapread.Census{}
 	t.Cleanup(func() { release.Floors = saved })
 }
 
@@ -89,11 +89,11 @@ func TestVerifyPrintsTheVerdict(t *testing.T) {
 	}
 	hash, _ := mapread.ContentHash(doc)
 	prevHash, _ := mapread.ContentHash(prevDoc)
-	census := release.Census(doc)
+	census := mapread.CensusOf(doc)
 	if v.ContentHash != hash || v.PreviousHash != prevHash || !v.Changed || v.Previous != previousComparable {
 		t.Errorf("hashes = %s, %s, changed %t, previous %s; want %s, %s, true, comparable", v.ContentHash, v.PreviousHash, v.Changed, v.Previous, hash, prevHash)
 	}
-	if v.Census != census || v.PreviousCensus == nil || *v.PreviousCensus != release.Census(prevDoc) {
+	if v.Census != census || v.PreviousCensus == nil || *v.PreviousCensus != mapread.CensusOf(prevDoc) {
 		t.Errorf("census = %+v, previous %+v; want %+v", v.Census, v.PreviousCensus, census)
 	}
 	if v.Revision != "mini" || v.TitlesDump != "2026-10-19" || v.GeneratedAt != "2026-10-20T12:00:00Z" || v.Notice != doc.Attribution.Notice || v.Stale != nil {
@@ -182,8 +182,9 @@ func TestVerifyWithNoComparableRelease(t *testing.T) {
 			if tc.previous != "" {
 				args = append(args, "-previous", tc.previous)
 			}
-			if _, err := verify(t, args...); !errors.Is(err, release.ErrCoverage) || !strings.Contains(err.Error(), "below the floor") {
-				t.Errorf("verify on the floors = %v, want ErrCoverage below a floor", err)
+			_, err := verify(t, args...)
+			if se, ok := errors.AsType[*mapread.ShrinkError](err); !ok || !errors.Is(err, mapread.ErrShrunk) || !se.Floor {
+				t.Errorf("verify on the floors = %v, want ErrShrunk under a floor", err)
 			}
 			noFloors(t)
 			v, err := verify(t, args...)
@@ -200,11 +201,36 @@ func TestVerifyShrinkGuard(t *testing.T) {
 	doc := fresh(t)
 	doc.Entries = slices.Delete(doc.Entries, 0, 2)
 	in := write(t, doc)
-	if _, err := verify(t, "-in", in, "-previous", prev); !errors.Is(err, release.ErrCoverage) {
-		t.Errorf("verify on a shrink = %v, want ErrCoverage", err)
+	_, err := verify(t, "-in", in, "-previous", prev)
+	if se, ok := errors.AsType[*mapread.ShrinkError](err); !ok || !errors.Is(err, mapread.ErrShrunk) || se.Population != "entries" || se.Floor || se.Extinct {
+		t.Errorf("verify on a shrink = %v, want ErrShrunk naming entries", err)
 	}
 	if _, err := verify(t, "-in", in, "-previous", prev, "-accept-shrink"); err != nil {
 		t.Errorf("verify on a shrink with -accept-shrink = %v, want accepted", err)
+	}
+}
+
+// A population the latest release held never falls to 0, even with
+// -accept-shrink.
+func TestVerifyExtinctionRefusedEvenWithTheOverride(t *testing.T) {
+	prev := write(t, fresh(t))
+	doc := fresh(t)
+	for i := range doc.Anime {
+		a := &doc.Anime[i]
+		// A run that states only movies would state nothing without them.
+		a.Episodes = slices.DeleteFunc(a.Episodes, func(r mapread.Run) bool {
+			return len(r.TMDBMovies) > 0 && r.TVDB == nil && len(r.AniDBEpisodeIDs) == 0
+		})
+		for j := range a.Episodes {
+			a.Episodes[j].TMDBMovies = nil
+		}
+	}
+	in := write(t, doc)
+	for _, args := range [][]string{{"-in", in, "-previous", prev}, {"-in", in, "-previous", prev, "-accept-shrink"}} {
+		_, err := verify(t, args...)
+		if se, ok := errors.AsType[*mapread.ShrinkError](err); !ok || !errors.Is(err, mapread.ErrShrunk) || se.Population != "episodes_with_movies" || !se.Extinct || se.Now != 0 {
+			t.Errorf("verify %q = %v, want ErrShrunk: episodes_with_movies extinct", args, err)
+		}
 	}
 }
 
