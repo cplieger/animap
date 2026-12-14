@@ -487,6 +487,8 @@ func TestLatestRefusesAMove(t *testing.T) {
 		{name: "a 301 with a malformed Location", replies: moveTo(http.StatusMovedPermanently, "https://github.com/%zz"), want: ErrRelease, at: oldLatest, code: http.StatusMovedPermanently},
 		{name: "a malformed Location after the move", replies: thenAnswer(http.StatusFound, "https://github.com/%zz"), want: ErrRelease, at: movedLatest, code: http.StatusFound},
 		{name: "a 301 with no Location", replies: moveTo(http.StatusMovedPermanently, ""), want: ErrRelease, at: oldLatest, code: http.StatusMovedPermanently},
+		{name: "a 301 to a 40-character owner", replies: moveTo(http.StatusMovedPermanently, "https://github.com/"+strings.Repeat("o", 40)+"/animap/releases/latest"), want: ErrRelease, at: oldLatest, code: http.StatusMovedPermanently, notAsked: "https://github.com/" + strings.Repeat("o", 40) + "/animap/releases/latest"},
+		{name: "a 301 to a 101-character name", replies: moveTo(http.StatusMovedPermanently, "https://github.com/neworg/"+strings.Repeat("n", 101)+"/releases/latest"), want: ErrRelease, at: oldLatest, code: http.StatusMovedPermanently, notAsked: "https://github.com/neworg/" + strings.Repeat("n", 101) + "/releases/latest"},
 		{name: "a 307", replies: moveTo(http.StatusTemporaryRedirect, movedLatest), at: oldLatest, code: http.StatusTemporaryRedirect, notAsked: movedLatest},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -594,6 +596,8 @@ func TestSourceRefusedBeforeARequest(t *testing.T) {
 		{"a dot-dot name", Source{Repo: "cplieger/..", Base: good.Base}},
 		{"a dot owner", Source{Repo: "./animap", Base: good.Base}},
 		{"a dot name", Source{Repo: "cplieger/.", Base: good.Base}},
+		{"a 40-character owner", Source{Repo: strings.Repeat("o", 40) + "/animap", Base: good.Base}},
+		{"a 101-character name", Source{Repo: "cplieger/" + strings.Repeat("n", 101), Base: good.Base}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f.mu.Lock()
@@ -612,7 +616,7 @@ func TestSourceRefusedBeforeARequest(t *testing.T) {
 			}
 		})
 	}
-	for _, src := range []Source{good, {Repo: good.Repo, Base: good.Base + "/"}, {Repo: "c.p-l_1/a.n", Base: good.Base}} {
+	for _, src := range []Source{good, {Repo: good.Repo, Base: good.Base + "/"}, {Repo: "c.p-l_1/a.n", Base: good.Base}, {Repo: strings.Repeat("o", 39) + "/" + strings.Repeat("n", 100), Base: good.Base}} {
 		if _, err := src.base(); err != nil {
 			t.Errorf("base(%+v) = %v, want it accepted", src, err)
 		}

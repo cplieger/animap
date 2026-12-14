@@ -165,13 +165,24 @@ func (s Source) base() (*url.URL, error) {
 	return u, nil
 }
 
+// GitHub's length limits: a login of at most 39 characters
+// (https://docs.github.com/en/enterprise-server@3.22/admin/managing-iam/iam-configuration-reference/username-considerations-for-external-authentication,
+// which states it for users; an organization's name is a login in the same
+// namespace, so the cap binds either owner)
+// and a repository name of at most 100
+// (https://docs.github.com/en/repositories/creating-and-managing-repositories/creating-a-new-repository).
+const (
+	maxOwnerLen = 39
+	maxNameLen  = 100
+)
+
 func validRepo(repo string) bool {
 	owner, name, ok := strings.Cut(repo, "/")
-	return ok && repoSegment(owner) && repoSegment(name)
+	return ok && repoSegment(owner, maxOwnerLen) && repoSegment(name, maxNameLen)
 }
 
-func repoSegment(s string) bool {
-	return s != "." && s != ".." && segmentRE.MatchString(s)
+func repoSegment(s string, maxLen int) bool {
+	return len(s) <= maxLen && s != "." && s != ".." && segmentRE.MatchString(s)
 }
 
 // Latest asks which tag the latest release is, reading no body: GitHub
