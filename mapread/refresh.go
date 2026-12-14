@@ -28,7 +28,9 @@ type Reader struct {
 type Held struct {
 	Refused *Refused `json:"refused,omitempty"`
 	// Tag is the release the caller's value was built from; "" holds none.
-	// A caller that lost its value passes Tag "".
+	// A caller that lost its value passes Tag "". Refresh never downloads an
+	// older release, so while the latest is one this Reader refused the
+	// caller holds no value until a release it accepts is published.
 	Tag string `json:"tag,omitempty"`
 }
 

@@ -133,34 +133,36 @@ func wantShrink(t *testing.T, err error, want *ShrinkError) {
 
 func TestCheckShrink(t *testing.T) {
 	for _, name := range censusTags(t) {
-		for _, tc := range []struct {
-			label      string
-			prev, cur  int
-			accept     bool
-			wantFailed bool
-			extinct    bool
-		}{
-			{label: "exactly 90 %", prev: 100, cur: 90},
-			{label: "one under 90 %", prev: 100, cur: 89, wantFailed: true},
-			{label: "one under 90 % with the override", prev: 100, cur: 89, accept: true},
-			{label: "10 to 9", prev: 10, cur: 9},
-			{label: "10 to 8", prev: 10, cur: 8, wantFailed: true},
-			{label: "1 to 0", prev: 1, cur: 0, wantFailed: true, extinct: true},
-			{label: "1 to 0 with the override", prev: 1, cur: 0, accept: true, wantFailed: true, extinct: true},
-			{label: "100 to 0 with the override", prev: 100, cur: 0, accept: true, wantFailed: true, extinct: true},
-			{label: "0 to 0", prev: 0, cur: 0},
-			{label: "grown", prev: 100, cur: 1000},
-		} {
-			t.Run(name+"/"+tc.label, func(t *testing.T) {
-				prev := with(t, filled(100), name, tc.prev)
-				cur := with(t, filled(100), name, tc.cur)
-				var want *ShrinkError
-				if tc.wantFailed {
-					want = &ShrinkError{Population: name, Was: tc.prev, Now: tc.cur, Extinct: tc.extinct}
-				}
-				wantShrink(t, CheckShrink(prev, cur, tc.accept), want)
-			})
-		}
+		t.Run(name, func(t *testing.T) {
+			for _, tc := range []struct {
+				label      string
+				prev, cur  int
+				accept     bool
+				wantFailed bool
+				extinct    bool
+			}{
+				{label: "exactly 90 %", prev: 100, cur: 90},
+				{label: "one under 90 %", prev: 100, cur: 89, wantFailed: true},
+				{label: "one under 90 % with the override", prev: 100, cur: 89, accept: true},
+				{label: "10 to 9", prev: 10, cur: 9},
+				{label: "10 to 8", prev: 10, cur: 8, wantFailed: true},
+				{label: "1 to 0", prev: 1, cur: 0, wantFailed: true, extinct: true},
+				{label: "1 to 0 with the override", prev: 1, cur: 0, accept: true, wantFailed: true, extinct: true},
+				{label: "100 to 0 with the override", prev: 100, cur: 0, accept: true, wantFailed: true, extinct: true},
+				{label: "0 to 0", prev: 0, cur: 0},
+				{label: "grown", prev: 100, cur: 1000},
+			} {
+				t.Run(tc.label, func(t *testing.T) {
+					prev := with(t, filled(100), name, tc.prev)
+					cur := with(t, filled(100), name, tc.cur)
+					var want *ShrinkError
+					if tc.wantFailed {
+						want = &ShrinkError{Population: name, Was: tc.prev, Now: tc.cur, Extinct: tc.extinct}
+					}
+					wantShrink(t, CheckShrink(prev, cur, tc.accept), want)
+				})
+			}
+		})
 	}
 }
 

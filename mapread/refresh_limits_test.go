@@ -177,9 +177,10 @@ func TestRefreshReturnsWhenTheContextEnds(t *testing.T) {
 	was := retryBaseDelay
 	retryBaseDelay = time.Hour
 	t.Cleanup(func() { retryBaseDelay = was })
-	for _, at := range []string{oldLatest, docURL} {
+	for _, site := range []struct{ label, at string }{{"latest pointer", oldLatest}, {"asset", docURL}} {
+		at := site.at
 		for _, end := range []string{"canceled during the wait", "past its deadline during the wait", "canceled before the call"} {
-			t.Run(at+", "+end, func(t *testing.T) {
+			t.Run(site.label+", "+end, func(t *testing.T) {
 				n := published(encodeSample(t))
 				n.replies[at] = reply{status: http.StatusServiceUnavailable}
 				s := &signalling{n: n, at: at, first: make(chan struct{})}

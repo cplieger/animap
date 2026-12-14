@@ -118,9 +118,8 @@ func ExampleRefusal() {
 var current atomic.Pointer[mapread.Index]
 
 // A daily loop keeps the served index on the newest release this build
-// accepts. It persists Held, so a restart neither retries a refused release
-// nor, once it has loaded the held release's value from its own cache,
-// downloads that release again.
+// accepts. It persists Held, so a restart does not retry a refused release;
+// with no value cached it clears Held.Tag so the latest release loads.
 func ExampleRefresher() {
 	r := &mapread.Refresher[*mapread.Index]{
 		Source:  mapread.Source{Repo: "cplieger/animap"},

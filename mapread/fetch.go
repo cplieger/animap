@@ -47,7 +47,8 @@ type Fetched struct {
 // but 200, or a redirect they did not follow. Alone it refuses nothing (see
 // Refusal); ErrRelease or ErrRedirect wraps one when the answer judges the
 // release. A 200 refused for its body carries none, and nor does a failed
-// transfer. URL is the answering URL with no userinfo, query or fragment.
+// transfer. URL is the answering URL with no userinfo, query or fragment,
+// or empty in a copy that carries none.
 type StatusError struct {
 	URL         string
 	Code        int
@@ -97,8 +98,7 @@ func redact(raw string) string {
 	return (&url.URL{Scheme: u.Scheme, Host: u.Host, Path: u.Path, RawPath: u.RawPath}).String()
 }
 
-// Error is "HTTP <code>" for a StatusError with no URL, the copy a
-// Refresher's error carries.
+// Error is "<URL> answered HTTP <code>", or "HTTP <code>" when URL is empty.
 func (e *StatusError) Error() string {
 	if e.URL == "" {
 		return "HTTP " + strconv.Itoa(e.Code)
