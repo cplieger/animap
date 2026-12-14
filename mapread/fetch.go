@@ -35,7 +35,7 @@ type Release struct {
 }
 
 // Fetched is a verified, decoded release asset and the SHA-256 its sidecar
-// names.
+// names, as ParseSidecar reads it.
 type Fetched struct {
 	Document *Document
 	// Bytes is the document body's length as read.
@@ -47,7 +47,8 @@ type Fetched struct {
 // but 200, or a redirect they did not follow. Alone it refuses nothing (see
 // Refusal); ErrRelease or ErrRedirect wraps one when the answer judges the
 // release. A 200 refused for its body carries none, and nor does a failed
-// transfer. URL is the answering URL with no userinfo, query or fragment.
+// transfer. URL is the answering URL with no userinfo, query or fragment,
+// or empty in a copy that carries none.
 type StatusError struct {
 	URL         string
 	Code        int
@@ -97,7 +98,11 @@ func redact(raw string) string {
 	return (&url.URL{Scheme: u.Scheme, Host: u.Host, Path: u.Path, RawPath: u.RawPath}).String()
 }
 
+// Error is "<URL> answered HTTP <code>", or "HTTP <code>" when URL is empty.
 func (e *StatusError) Error() string {
+	if e.URL == "" {
+		return "HTTP " + strconv.Itoa(e.Code)
+	}
 	return e.URL + " answered HTTP " + strconv.Itoa(e.Code)
 }
 
@@ -123,8 +128,6 @@ func (e *StatusError) RetryAfterHint() time.Duration { return e.hint }
 var (
 	segmentRE = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
 	tagRE     = regexp.MustCompile(`^v\d{4}\.\d{2}\.\d{2}(\.\d{4})?$`)
-	// sidecarRE is sha256sum's line for the asset.
-	sidecarRE = regexp.MustCompile(`^([0-9a-f]{64}) {2}animap\.json\n?$`)
 	// digestRE is the form GitHub's record gives an asset's digest.
 	digestRE = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 )
@@ -303,10 +306,27 @@ func location(a answer) (string, error) {
 // CheckRedirect is unused. ErrProvenance refuses a record not showing
 // github-actions[bot] made the release and both assets or giving animap.json
 // no sha256 digest, and a body that digest does not name; ErrRelease an
-// undated tag, another release's record or one over 1 MiB; ErrChecksum a bad
-// sidecar; ErrTooLarge a body over lim.MaxDocumentBytes; ErrRedirect a redirect
+// undated tag, another release's record or one over 1 MiB; ErrChecksum a
+// sidecar over 1 KiB, one ParseSidecar refuses, or a body it does not name;
+// ErrTooLarge a body over lim.MaxDocumentBytes; ErrRedirect a redirect
 // off HTTPS or its hosts; Decode its refusals. Nothing else refuses a release.
 func (r Release) Fetch(ctx context.Context, c *http.Client, lim Limits) (Fetched, error) {
+	f, err := r.fetch(ctx, c, lim)
+	if de, ok := errors.AsType[*decodeError](err); ok {
+		return f, de.err
+	}
+	return f, err
+}
+
+// decodeError marks Decode's refusal of a fetched body, so a Refresher can
+// tell Decode's ErrTooLarge, whose text holds no URL, from the download cap's.
+type decodeError struct{ err error }
+
+func (e *decodeError) Error() string { return e.err.Error() }
+func (e *decodeError) Unwrap() error { return e.err }
+
+// fetch is Fetch with Decode's error marked as a *decodeError.
+func (r Release) fetch(ctx context.Context, c *http.Client, lim Limits) (Fetched, error) {
 	if c == nil {
 		return Fetched{}, errors.New("mapread: Fetch needs an HTTP client")
 	}
@@ -323,29 +343,29 @@ func (r Release) Fetch(ctx context.Context, c *http.Client, lim Limits) (Fetched
 	}
 	lim = lim.orDefault()
 	policy := redirects(append([]string{base.Hostname()}, assetHosts...))
-	asset := base.String() + "/" + r.Source.Repo + "/releases/download/" + r.Tag + "/animap.json"
-	side, err := get(ctx, *c, policy, asset+".sha256", nil, maxSidecarBytes, ErrChecksum)
+	dir := base.String() + "/" + r.Source.Repo + "/releases/download/" + r.Tag + "/"
+	side, err := get(ctx, *c, policy, dir+SidecarName, nil, maxSidecarBytes, ErrChecksum)
 	if err != nil {
 		return Fetched{}, err
 	}
-	m := sidecarRE.FindSubmatch(side)
-	if m == nil {
-		return Fetched{}, fmt.Errorf("%w: %s.sha256 is not one sha256sum line for animap.json", ErrChecksum, r.Tag)
+	want, err := ParseSidecar(side)
+	if err != nil {
+		return Fetched{}, fmt.Errorf("%w: %s animap.json.sha256 is not one sha256sum line for animap.json", ErrChecksum, r.Tag)
 	}
-	body, err := get(ctx, *c, policy, asset, nil, lim.MaxDocumentBytes, ErrTooLarge)
+	body, err := get(ctx, *c, policy, dir+AssetName, nil, lim.MaxDocumentBytes, ErrTooLarge)
 	if err != nil {
 		return Fetched{}, err
 	}
 	sum := sha256.Sum256(body)
-	if hex.EncodeToString(sum[:]) != string(m[1]) {
+	if sum != want {
 		return Fetched{}, fmt.Errorf("%w: %s animap.json does not match its sidecar", ErrChecksum, r.Tag)
 	}
-	if digest != "sha256:"+string(m[1]) {
+	if digest != "sha256:"+hex.EncodeToString(want[:]) {
 		return Fetched{}, fmt.Errorf("%w: %s animap.json is not the body its release record's digest names", ErrProvenance, r.Tag)
 	}
 	doc, err := Decode(bytes.NewReader(body), lim)
 	if err != nil {
-		return Fetched{}, err
+		return Fetched{}, &decodeError{err}
 	}
 	return Fetched{Document: doc, Bytes: int64(len(body)), SHA256: sum}, nil
 }
@@ -402,18 +422,18 @@ func uploaded(tag string, assets []releaseAsset) (string, error) {
 	var digest string
 	listed := map[string]int{}
 	for _, a := range assets {
-		if a.Name != "animap.json" && a.Name != "animap.json.sha256" {
+		if a.Name != AssetName && a.Name != SidecarName {
 			continue
 		}
 		listed[a.Name]++
 		if a.Uploader.Login != publisher {
 			return "", fmt.Errorf("%w: %s's %s was uploaded by %.64q", ErrProvenance, tag, a.Name, a.Uploader.Login)
 		}
-		if a.Name == "animap.json" {
+		if a.Name == AssetName {
 			digest = a.Digest
 		}
 	}
-	if listed["animap.json"] != 1 || listed["animap.json.sha256"] != 1 {
+	if listed[AssetName] != 1 || listed[SidecarName] != 1 {
 		return "", fmt.Errorf("%w: %s's release record does not list animap.json and its sidecar once each", ErrProvenance, tag)
 	}
 	if !digestRE.MatchString(digest) {

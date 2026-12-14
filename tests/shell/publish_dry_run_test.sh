@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # scripts/publish.sh's options and its dry run: DRY_RUN creates a release
 # only when it is 0, empty or unset; ACCEPT_STALE needs a reason; and a dry
-# run downloads, checks and verifies the export, picks the tag and writes
-# the notes, then stops before signing or releasing. PUBLISH_SH points the
+# run downloads the export, verifies it against its checksum file, picks the
+# tag and writes the notes, then stops before signing or releasing. PUBLISH_SH points the
 # suite at another copy for a red-check.
 # SC2015: lib.sh verdict helpers return 0. SC2016: child scripts stay literal.
 # shellcheck disable=SC2015,SC2016
@@ -99,9 +99,10 @@ publish "${dry[@]}"
 want_log="gh api repos/cplieger/animap-source/releases/latest --jq .tag_name [export]
 gh release download export-2026-10-20 --repo cplieger/animap-source --pattern animap.json --pattern animap.json.sha256 --dir @WORK@/export --clobber [export]
 curl --proto =https --tlsv1.2 --connect-timeout 20 --max-time 120 --retry 3 -sSL -o @WORK@/previous.json -w %{http_code} https://github.com/cplieger/animap/releases/latest/download/animap.json
-go run ./cmd/animap verify -in @WORK@/export/animap.json -previous @WORK@/previous.json
+go run ./cmd/animap verify -in @WORK@/export/animap.json -sidecar @WORK@/export/animap.json.sha256 -previous @WORK@/previous.json -write-sidecar @WORK@/animap.json.sha256
 gh api repos/cplieger/animap/git/ref/tags/v2026.10.21 --jq .object.sha [public]"
-got_log=$(sed -E 's#/tmp/tmp\.[A-Za-z0-9]+#@WORK@#g' "$STUB_LOG")
+# mktemp -d names its directory tmp.XXXXXXXXXX under $TMPDIR, else /tmp.
+got_log=$(sed -E 's#[^ ]*/tmp\.[A-Za-z0-9]+#@WORK@#g' "$STUB_LOG")
 [ "$_rc" -eq 0 ] && [ "$got_log" = "$want_log" ] \
   && ok "a dry run reads the latest export with the export token alone, verifies it without the token and looks up today's tag, in that order" \
   || no "dry run calls" "rc=$_rc log=$got_log err=$_err"
@@ -124,7 +125,7 @@ publish "${dry[@]}" publish_export_token=inherited
 # --- 4. a dry run with ACCEPT_STALE ---------------------------------------------
 stale_export() { verdict earlier-shape true '["titles_dump is 20.0 days old","generated_at is 9.0 days old"]'; }
 BEFORE_PUBLISH=stale_export publish "${dry[@]}" ACCEPT_STALE=1 STALE_REASON=held
-[ "$_rc" -eq 0 ] && logged '^go run ./cmd/animap verify -in [^ ]+/export/animap.json -previous [^ ]+/previous.json -accept-stale$' \
+[ "$_rc" -eq 0 ] && logged '^go run ./cmd/animap verify -in [^ ]+/export/animap.json -sidecar [^ ]+/export/animap.json.sha256 -previous [^ ]+/previous.json -write-sidecar [^ ]+/animap.json.sha256 -accept-stale$' \
   && [[ "$_out" == *"publish: DRY RUN, would release v2026.10.21"* ]] \
   && grep -qx 'Published with the freshness checks overridden: held (titles_dump is 20.0 days old; generated_at is 9.0 days old)' "$WORK/out" \
   && [ ! -e "$STUB_DIR/created" ] && ! logged '^cosign ' \
@@ -142,13 +143,13 @@ publish "${dry[@]}" ACCEPT_STALE=1 STALE_REASON=
   && ok "ACCEPT_STALE with an empty reason stops before any download" \
   || no "ACCEPT_STALE with an empty reason" "rc=$_rc log=$_log err=$_err"
 
-STUB_GO_FAILS=1 publish "${dry[@]}"
+STUB_GO_FAILS="verify: the export is stale" publish "${dry[@]}"
 [ "$_rc" -eq 1 ] && [[ "$_err" == *"verify: the export is stale"* ]] && ! logged '/git/ref/tags/' \
   && ok "a verify that refuses the export stops the run before the tag lookup" \
   || no "verify refuses" "rc=$_rc log=$_log err=$_err"
 
 publish "${dry[@]}" ACCEPT_SHRINK=true ACCEPT_STALE=true STALE_REASON=x
-[ "$_rc" -eq 0 ] && logged '^go run ./cmd/animap verify -in [^ ]+ -previous [^ ]+ -accept-shrink -accept-stale$' \
+[ "$_rc" -eq 0 ] && logged '^go run ./cmd/animap verify -in [^ ]+ -sidecar [^ ]+ -previous [^ ]+ -write-sidecar [^ ]+ -accept-shrink -accept-stale$' \
   && ok "ACCEPT_SHRINK=true passes -accept-shrink" \
   || no "ACCEPT_SHRINK" "rc=$_rc log=$_log err=$_err"
 
@@ -183,20 +184,20 @@ publish DRY_RUN=1 GH_TOKEN="$PUBLIC_TOKEN" GITHUB_SHA="$SHA"
   && ok "no ANIMAP_EXPORT_TOKEN stops the run before any call" \
   || no "no token" "rc=$_rc log=$_log err=$_err"
 
-corrupt_sidecar() { printf '%064d  animap.json\n' 0 >"$STUB_DIR/export/animap.json.sha256"; }
-restore_sidecar() { (cd "$STUB_DIR/export" && sha256sum animap.json >animap.json.sha256); }
-BEFORE_PUBLISH=corrupt_sidecar publish "${dry[@]}"
-restore_sidecar
-[ "$_rc" -eq 1 ] && ! logged '^go ' && [[ "$_err" == *"animap.json does not match its animap.json.sha256"* ]] \
-  && ok "an export that does not match its checksum stops the run before verify" \
-  || no "checksum mismatch" "rc=$_rc log=$_log err=$_err"
+other_sidecar() { printf '%064d  animap.json\n' 0 >"$STUB_DIR/export/animap.json.sha256"; }
+BEFORE_PUBLISH=other_sidecar publish "${dry[@]}"
+[ "$_rc" -eq 0 ] && logged '^go run ./cmd/animap verify ' \
+  && cmp -s "$STUB_DIR/sidecar.given" "$STUB_DIR/export/animap.json.sha256" \
+  && ok "the download step leaves the checksum to verify, which is given the downloaded animap.json.sha256" \
+  || no "verify checks the checksum" "rc=$_rc log=$_log err=$_err"
+(cd "$STUB_DIR/export" && "$SHA256SUM" animap.json >animap.json.sha256)
 
-two_line_sidecar() { (cd "$STUB_DIR/export" && sha256sum animap.json animap.json >animap.json.sha256); }
-BEFORE_PUBLISH=two_line_sidecar publish "${dry[@]}"
-restore_sidecar
-[ "$_rc" -eq 1 ] && ! logged '^go ' \
-  && ok "a checksum file of more than the one line stops the run" \
-  || no "two-line sidecar" "rc=$_rc log=$_log err=$_err"
+mismatch="verify: $WORK/export/animap.json.sha256: mapread: checksum mismatch: the export does not match its sidecar"
+STUB_GO_FAILS="$mismatch" publish "${dry[@]}"
+[ "$_rc" -eq 1 ] && [[ "$_err" == *"$mismatch"* ]] && ! logged '/git/ref/tags/' \
+  && [ ! -e "$REPO_COPY/animap.json" ] \
+  && ok "an export verify finds does not match its checksum stops the run before the tag lookup and keeps no ./animap.json" \
+  || no "checksum mismatch" "rc=$_rc log=$_log err=$_err"
 
 # --- 6. the comparison with the latest release ---------------------------------
 unchanged() { verdict comparable false; }

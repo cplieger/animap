@@ -17,7 +17,7 @@ on:
   workflow_dispatch:
     inputs:
       accept_shrink:
-        description: Publish even when a population fell below 90% of the latest release
+        description: Publish even when a population fell below 90% of the latest release, unless it fell to 0
         type: boolean
         default: false
       accept_stale:

@@ -4,8 +4,9 @@
 # take set -o pipefail), so `sh scripts/publish.sh` runs it too.
 #
 # Usage: publish.sh [download DIR | release DIR]
-#   download DIR  download the export into DIR and check its checksum
-#   release DIR   verify the export in DIR and release it
+#   download DIR  download the export into DIR
+#   release DIR   verify the export in DIR, its checksum file included, and
+#                 release it with the checksum file verify writes
 #   (none)        both, through a temporary directory
 
 # download reads ANIMAP_EXPORT_TOKEN, a token that reads the export
@@ -85,25 +86,16 @@ export_tag() {
   printf '%s\n' "$et_tag"
 }
 
-check_sum() {
-  cs_want="$(sha256sum "$1/animap.json" | cut -d' ' -f1)  animap.json"
-  if [ "$(cat "$1/animap.json.sha256")" != "$cs_want" ]; then
-    echo "publish: ERROR $1/animap.json does not match its animap.json.sha256" >&2
-    exit 1
-  fi
-}
-
 download() {
   : "${publish_export_token:?set ANIMAP_EXPORT_TOKEN to a token that reads ${EXPORT_REPO} releases}"
   dl_tag=$(export_tag)
   mkdir -p "$1"
   export_gh release download "$dl_tag" --repo "$EXPORT_REPO" --pattern animap.json --pattern animap.json.sha256 --dir "$1" --clobber
-  check_sum "$1"
   echo "publish: downloaded ${EXPORT_REPO} ${dl_tag}"
 }
 
 # fetch_previous writes the latest release's animap.json to $1, which the
-# coverage guard and the content hash compare against. A 404 means there is
+# shrink guard and the content hash compare against. A 404 means there is
 # none; any other failure stops the run, because verifying without it would
 # skip the shrink guard.
 fetch_previous() {
@@ -235,9 +227,9 @@ await_latest() {
 
 release() {
   rl_dir=$1
-  check_sum "$rl_dir"
   fetch_previous "$WORK/previous.json"
-  set -- -in "$rl_dir/animap.json" -previous "$WORK/previous.json"
+  set -- -in "$rl_dir/animap.json" -sidecar "$rl_dir/animap.json.sha256" \
+    -previous "$WORK/previous.json" -write-sidecar "$WORK/animap.json.sha256"
   if [ "${ACCEPT_SHRINK:-false}" = true ]; then
     set -- "$@" -accept-shrink
   fi
@@ -272,8 +264,8 @@ release() {
 
   mkdir "$WORK/release"
   cp "$rl_dir/animap.json" "$WORK/release/animap.json"
+  cp "$WORK/animap.json.sha256" "$WORK/release/animap.json.sha256"
   cd "$WORK/release"
-  sha256sum animap.json >animap.json.sha256
   cosign sign-blob --yes animap.json --bundle animap.json.sigstore.json
 
   # The tag is created first, at the commit this run verified with: a tag

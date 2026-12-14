@@ -2,7 +2,7 @@
 
 mapread gives a Go program the anime id mapping in animap's `animap.json`: which AniDB episodes an AniList entry is, which episodes AniDB lists with their AniDB episode ids, where each lands on TheTVDB, and which TMDB movie it is.
 
-It reads, checks and downloads the version 2 file, and answers lookups over it in memory. It depends on two small libraries by the same author, [jsonx](https://github.com/cplieger/go/tree/main/jsonx) for capped streaming JSON and [httpclient/v2](https://github.com/cplieger/go/tree/httpclient/v2.0.0-dev.12/httpclient) for the redirect policy and retry rule, needs Go 1.27.5 or later and is licensed under Apache-2.0.
+It reads, checks and downloads the version 2 file, keeps a value built from it on the newest release your program accepts, and answers lookups over it in memory. It depends on two small libraries by the same author, [jsonx](https://github.com/cplieger/go/tree/main/jsonx) for capped streaming JSON and [httpclient/v2](https://github.com/cplieger/go/tree/httpclient/v2.0.0-dev.13/httpclient) for the redirect policy and retry rule, needs Go 1.27.5 or later and is licensed under Apache-2.0.
 
 ## Why use it
 
@@ -15,6 +15,8 @@ mapread is built for tools that turn an AniList, AniDB, TVDB or TMDB id into the
 - It shows ambiguity instead of hiding it: a TVDB episode or a TMDB movie returns every AniDB episode on it.
 - It refuses a file of another version or of the earlier version 2 shape, or one that breaks a rule listed under [Decode rules](#decode-rules), with errors a caller can match, so a caller keeps its last good copy.
 - It downloads a release at one tag only when GitHub's record shows the release and both its files made by a workflow in the repository (`github-actions[bot]`), and checks the file against its `.sha256` sidecar and the record's digest, with redirects allowed only to GitHub's hosts over HTTPS.
+- `Refresher` keeps a value built from the file, such as an `Index`, on the newest release your program accepts. It remembers a release it refused and what judged it, so it downloads that release again only once your build, the caps or the format version change. It tries a request up to three times by default when the answer is transient and keeps what you hold when a refresh fails. It returns as soon as your context ends and puts no part of a request URL in its errors, because a release asset's URL carries a signed query.
+- A program that publishes the file can run the checks animap's own releases pass. `CensusOf` counts six populations, `CheckShrink` refuses a release that keeps under 90% of one or drops one to 0, and `Sidecar` and `ParseSidecar` write and strictly read the `.sha256` file.
 - Decoding streams the file under caps the caller sets, and every lookup returns a copy.
 
 Read the file with `jq` instead if you need a one-off answer from a shell.
@@ -28,38 +30,40 @@ go get github.com/cplieger/animap/mapread@latest
 ## Usage
 
 ```go
-src := mapread.Source{Repo: "cplieger/animap"}
-client := &http.Client{Timeout: time.Minute}
+r := &mapread.Refresher[*mapread.Index]{
+	Source:  mapread.Source{Repo: "cplieger/animap"},
+	Client:  &http.Client{Timeout: 2 * time.Minute},
+	Build:   func(f *mapread.Fetched) (*mapread.Index, error) { return mapread.NewIndex(f.Document), nil },
+	BuildID: "myapp 1.4.0", // your app's version: each upgrade tries a refused release once more
+}
 
-rel, err := src.Latest(ctx, client)
-if err != nil {
-	return err // keep the copy you hold and ask again at the next refresh
-}
-if rel.Tag == heldTag || rel.Tag == refusedTag {
-	return nil // the latest is the copy you hold, or a release refused before
-}
-got, err := rel.Fetch(ctx, client, mapread.DefaultLimits())
-if err != nil {
-	if mapread.Refusal(err) != nil {
-		refusedTag = rel.Tag // this release fails the same way every time
+next, x, out, err := r.Refresh(ctx, held)
+switch out {
+case mapread.Loaded:
+	index = x // the new copy replaces the held one
+case mapread.Rejected, mapread.StillRefused:
+	log.Printf("staying on %q: %v", next.Tag, err)
+case mapread.Failed:
+	if se, ok := errors.AsType[*mapread.StatusError](err); ok && se.RateLimited() {
+		wait = se.RetryAfterHint() // GitHub asks you to wait at least this long
 	}
-	return err // keep the copy you hold
+	log.Printf("keeping %q: %v", next.Tag, err)
 }
-x := mapread.NewIndex(got.Document)
-if err := accept(x); err != nil { // your own checks
-	return err
-}
-heldTag = rel.Tag // the new copy replaces the held one only now
+held = next // persist it beside the copy it describes
 
-e, ok := x.Entry(21) // AniList 21
+e, ok := index.Entry(21) // AniList 21
 if ok {
-	for _, s := range x.TVDBSeasons(e) {
+	for _, s := range index.TVDBSeasons(e) {
 		fmt.Println(s.Series, s.Seasons)
 	}
 }
 ```
 
-`Latest` reads only the redirect GitHub answers for the latest release, so comparing its tag with the one you hold costs one request, or two when the repository was transferred or renamed and its old name redirects to the new one. `Fetch` makes three: the release's record on the GitHub REST API (`api.github.com`), then the sidecar and the asset. The record is read unauthenticated, within GitHub's 60 requests an hour per address, so a client that pins its egress hosts must allow `api.github.com` beside `github.com` and GitHub's asset hosts. `Fetch` refuses with `ErrProvenance` a release the record does not show created by `github-actions[bot]`, the account a publishing workflow works as, or whose `animap.json` and sidecar that account did not upload, a record that gives `animap.json` no sha256 digest, and an `animap.json` that is not the bytes that digest names: a release or a file uploaded by hand or with a personal token is not taken, whatever its checksum. The check proves that a workflow in the repository made the release, not which workflow. Remember a tag as refused only when `Refusal` names a sentinel, never because the error carries a `*StatusError`: a plain failed status, a failed transfer, a release record that does not arrive whole or a cancellation says nothing about the release, and the same tag may download at the next refresh, while an `ErrRedirect` or `ErrRelease` refusal may also carry the `*StatusError` of the answer it judged. A rate-limited answer (`StatusError.RateLimited`) asks you to wait at least its `RetryAfterHint`. The package examples show `TVDBSeasons`, `AtTVDB`, `AtTVDBEpisodeID` and `Episode` over a small file, and `go test` keeps them true.
+`Refresh` asks for the latest release. It returns `Unchanged` when that release is `held.Tag`, and `StillRefused` when `held` records it as refused by the same `Reader`: this package's format version, the decode caps and your `BuildID`. Otherwise it downloads and verifies the release and hands it to `Build`. `Loaded` returns your value, and `Rejected` records the refusal in `next`. `Failed` and `StillRefused` return `held` as it was. Persist `Held` as JSON beside your copy. Pass a `Held` with an empty `Tag` when you have lost the copy: the latest release then loads, even when it is the held one. Refresh never downloads an older release, so while the latest is one this Reader refused you hold no value until a release it accepts is published. `ExampleRefresher` shows a daily loop.
+
+`Refresh` calls `Source.Latest`, then `Release.Fetch`, and a program that keeps its own state can call them directly. `Latest` reads only the redirect GitHub answers for the latest release, so comparing its tag with the one you hold costs one request, or two when the repository was transferred or renamed and its old name redirects to the new one. `Fetch` makes three: the release's record on the GitHub REST API (`api.github.com`), then the sidecar and the asset. The record is read unauthenticated, within GitHub's 60 requests an hour per address, so a client that pins its egress hosts must allow `api.github.com` beside `github.com` and GitHub's asset hosts. `Fetch` refuses with `ErrProvenance` a release the record does not show created by `github-actions[bot]`, the account a publishing workflow works as, or whose `animap.json` and sidecar that account did not upload, a record that gives `animap.json` no sha256 digest, and an `animap.json` that is not the bytes that digest names: a release or a file uploaded by hand or with a personal token is not taken, whatever its checksum. The check proves that a workflow in the repository made the release, not which workflow. A program that calls them itself remembers a tag as refused only when `Refusal` names a sentinel, never because the error carries a `*StatusError`: a plain failed status, a failed transfer, a release record that does not arrive whole or a cancellation says nothing about the release, and the same tag may download at the next refresh, while an `ErrRedirect` or `ErrRelease` refusal may also carry the `*StatusError` of the answer it judged. A rate-limited answer (`StatusError.RateLimited`) asks you to wait at least its `RetryAfterHint`. The package examples show `TVDBSeasons`, `AtTVDB`, `AtTVDBEpisodeID` and `Episode` over a small file, and `go test` keeps them true.
+
+A program that publishes the file checks it before releasing it. `CheckShrink(prev, mapread.CensusOf(doc), acceptShrink)` compares its census with the census of the release it replaces, and `CheckFloors(floors, cur)` compares it with floors you choose when there is no release to compare with. `Sidecar(sha256.Sum256(b))` is the `animap.json.sha256` file to upload beside it. `Refresher` compares no census, because the publisher has run the check before the release exists, and a shrink it accepted on purpose reaches every reader.
 
 ## How a lookup reads an episode
 
@@ -92,8 +96,11 @@ It does not check an entry's parts against its `ids.anidb`.
 
 ## API
 
-- `Decode` reads a document under `Limits`: a zero field takes its `DefaultLimits()` value: 32 MiB, 131,072 rows per table, 256 KiB per row, and 2,097,152 AniDB episodes named by the entries' parts and as many named by the runs' `tmdb_movies`, counted once per movie. It refuses a document that is not UTF-8 with `ErrNotDocument`. `Encode` writes the canonical form. `ContentHash` is the SHA-256 of the version, attribution, anime and entries, so `generated_at` and `sources` never change it.
-- `Source.Latest` and `Release.Fetch` download and verify a release. `Fetched.Bytes` is the document's size as downloaded.
+- `Decode` reads a document under `Limits`: a zero field takes its `DefaultLimits()` value: 32 MiB, 131,072 rows per table, 256 KiB per row, and 2,097,152 AniDB episodes named by the entries' parts and as many named by the runs' `tmdb_movies`, counted once per movie. It refuses a document that is not UTF-8 with `ErrNotDocument`. `Encode` writes the canonical form. `ContentHash` is the SHA-256 of the version, attribution, anime and entries, so `generated_at` and `sources` never change it. `Limits` is written in JSON as `max_document_bytes`, `max_rows`, `max_row_bytes` and `max_episodes`, the form a persisted `Reader` holds.
+- `Source.Latest` and `Release.Fetch` download and verify a release. `Fetched.Bytes` is the document's size as downloaded, and `Fetched.SHA256` the sum its sidecar names.
+- `Refresher[T]` needs a `Client` and a `Build`, and takes `Source`, `Limits`, `BuildID` and `Attempts`, the tries of one request: 0 is 3, and below 0 is 1. `Refresh(ctx, held)` returns the `Held` to keep, the value, an `Outcome` (`Unchanged`, `Loaded`, `StillRefused`, `Rejected` or `Failed`) and the cause. `Held` holds the `Tag` your value came from and the latest `Refused` release, with its `Reason` and the `Reader` that refused it. A `Reason` is `provenance`, `redirect`, `release`, `checksum`, `version`, `too_large`, `not_document` or `invalid`, after the sentinel it matches, or `build` for an error from `Build`, which `Refresh` wraps in `ErrBuild`. `StillRefused` answers with a `*RefusedError` that matches its reason's error. A `Latest` answer refused with `ErrRelease` is `Failed`, matches `ErrRelease` and records nothing, since no release was judged. `Refresh` retries no refusal and no rate limit. A `*StatusError` in its error is a copy with an empty `URL`, which reads `HTTP <code>`, and a transport's own error is replaced by its cause, such as `request failed (timeout)`.
+- `Census` holds six counts, written in JSON as `entries`, `entries_with_parts`, `rows_on_tvdb`, `episodes_on_tvdb`, `episodes_with_movies` and `anidb_episode_ids`, and `CensusOf` counts them in a decoded document. `CheckShrink(prev, cur, acceptShrink)` refuses a count below `KeepPercent`, 90%, of `prev`'s, compared in whole numbers as `cur*100 < prev*90`. `acceptShrink` lifts only that rule, and a count `prev` holds never falls to 0, even with it. `CheckFloors(floors, cur)` refuses a count below the floor you pass, with no override. Both return a `*ShrinkError` for the first failing count in that order, with its `Population`, `Was`, `Now`, `Extinct` and `Floor`, and it matches `ErrShrunk`. `Refusal` returns nil for `ErrShrunk`, which judges a file before it is published.
+- `AssetName` and `SidecarName` are a release's two file names. `Sidecar(sum)` is `sha256sum`'s line for `animap.json`, 64 lower-case hex digits, two spaces and the name, which `sha256sum -c` checks. `ParseSidecar` accepts only that line, its final newline optional, and refuses anything else with `ErrChecksum` without quoting it. It reads all it is given, so cap the read yourself. `Fetch` reads a release's sidecar with it.
 - `NewIndex` and its lookups: `Entry`, `Anime`, `Episodes`, `Episode`, `Routes`, `Movies`, `OnTVDB`, `TVDBSeasons`, `AtTVDB`, `AtTVDBEpisodeID`, `AtTMDBMovie` and `Series`. `OnTVDB` reads one entry episode on TVDB, on each series it lands on and on its anime's own series, where an episode filed only elsewhere lands on no season; its `On` answers for any series, and an entry episode one of whose AniDB episodes has an `Unstated` statement reads as unstated on every series it does not land on, never as fully stated there, while one off TVDB reads as landing nowhere there. `TVDBSeasons` groups those readings on every series one of the entry's episodes names, counting every entry episode on each: an entry episode rests on a default on a season when any of its AniDB episodes lands there by default. `AtTVDBEpisodeID` finds every AniDB episode on the TVDB episode an id names, as `AtTVDB` does there. `Part.Identity` tells the part that is a whole anime.
 - Errors to match with `errors.Is`: `ErrVersion` (with `*VersionError` naming the version found, none for the earlier version 2 shape), `ErrNotDocument`, `ErrInvalid`, `ErrTooLarge`, `ErrChecksum`, `ErrRelease`, `ErrRedirect` and `ErrProvenance`. Each refuses the release or its document, and `Refusal` returns the one an error matches, the first of `ErrProvenance`, `ErrRedirect`, `ErrRelease`, `ErrChecksum`, `ErrVersion`, `ErrTooLarge`, `ErrNotDocument` and `ErrInvalid`, or nil. `ErrProvenance` is a release GitHub does not report as created by `github-actions[bot]`, an `animap.json` or sidecar it does not report uploaded by that account, each listed once, a record that gives `animap.json` no sha256 digest, or an `animap.json` whose bytes are not the ones that digest names. `ErrRelease` is a tag that is not a dated data release, a release record naming another tag or none, or over 1 MiB, a `Latest` 302 to anything else or with a `Location` that is missing or does not parse, and a repository move `Latest` cannot follow; `ErrRedirect` is a `Fetch` redirect off HTTPS, or to a host other than the API's for the record and other than the source's and GitHub's asset hosts for the assets. A redirect refusal and a `Latest` 302 or move carry the answer's `*StatusError`; a chain past five hops is no `ErrRedirect` but the last hop's plain `*StatusError`.
 - Every other failed HTTP status, a redirect `Fetch` did not follow included, is a plain `*StatusError` with its URL and code, for `errors.As`, and refuses nothing. `IsTransient` is true for a 408 and a 5xx other than 501, 505, 506, 508, 510 and 511, so httpclient's `IsTransient` retries it; `RateLimited` is true for a 429 and a 403 carrying `Retry-After` or `X-RateLimit-Remaining: 0`, as GitHub marks a rate limit, and neither is transient; `RetryAfterHint` is the wait such an answer names in `Retry-After` or `X-RateLimit-Reset`, at most 60 seconds. A 200 refused for its content, an empty, truncated or failed read, a release record that does not decode and a cancellation carry no `*StatusError`, and only the content refusal matches a sentinel. A URL in an error has no userinfo, query or fragment, and a refused `Source.Base` is not quoted.

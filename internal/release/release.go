@@ -1,10 +1,9 @@
-// Package release holds the checks a mapping export must pass before it is
-// published, beyond the format mapread owns: its census against the latest
-// release, and its freshness.
+// Package release holds what verify adds to mapread's checks before an
+// export is published: the census floors for a first release, and the
+// export's freshness.
 package release
 
 import (
-	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -12,98 +11,11 @@ import (
 	"github.com/cplieger/animap/mapread"
 )
 
-// Populations are the counts the coverage guard compares across releases.
-type Populations struct {
-	Entries            int `json:"entries"`
-	EntriesWithParts   int `json:"entries_with_parts"`
-	RowsOnTVDB         int `json:"rows_on_tvdb"`
-	EpisodesOnTVDB     int `json:"episodes_on_tvdb"`
-	EpisodesWithMovies int `json:"episodes_with_movies"`
-	AniDBEpisodeIDs    int `json:"anidb_episode_ids"`
-}
-
-// Census counts the populations: the entries and those with parts, the
-// anime rows on any TVDB series, the AniDB episodes that land on TVDB or
-// state a TMDB movie, and the AniDB episode ids listed.
-func Census(doc *mapread.Document) Populations {
-	p := Populations{Entries: len(doc.Entries)}
-	for i := range doc.Entries {
-		if len(doc.Entries[i].Parts) > 0 {
-			p.EntriesWithParts++
-		}
-	}
-	for i := range doc.Anime {
-		a := &doc.Anime[i]
-		if len(a.TVDBSeries()) > 0 {
-			p.RowsOnTVDB++
-		}
-		for j := range a.Episodes {
-			r := &a.Episodes[j]
-			n := r.End - r.Start + 1
-			if r.TVDB != nil && len(*r.TVDB) > 0 {
-				p.EpisodesOnTVDB += n
-			}
-			if len(r.TMDBMovies) > 0 {
-				p.EpisodesWithMovies += n
-			}
-			p.AniDBEpisodeIDs += len(r.AniDBEpisodeIDs)
-		}
-	}
-	return p
-}
-
-// minRatio is the share of each previous population a release must keep,
-// the share the export's own build keeps of the export before it.
-const minRatio = 0.9
-
 // Floors apply when there is no comparable previous release: about half
 // of the census of the 2026-10-20 export.
-var Floors = Populations{
+var Floors = mapread.Census{
 	Entries: 10000, EntriesWithParts: 6500, RowsOnTVDB: 3500,
 	EpisodesOnTVDB: 70000, EpisodesWithMovies: 1400, AniDBEpisodeIDs: 145000,
-}
-
-// ErrCoverage reports a population that shrank past the guard.
-var ErrCoverage = errors.New("release: coverage collapsed")
-
-// Coverage compares cur against prev (nil for no comparable release, which
-// checks every population against Floors). With acceptShrink a deliberate
-// shrink passes; extinction never does, nor, with no comparable release, a
-// population below its floor.
-func Coverage(prev *Populations, cur Populations, acceptShrink bool) error {
-	if prev == nil {
-		for _, p := range pops(&Floors, &cur) {
-			if p.cur < p.prev {
-				return fmt.Errorf("%w: %s is %d, below the floor %d", ErrCoverage, p.name, p.cur, p.prev)
-			}
-		}
-		return nil
-	}
-	for _, p := range pops(prev, &cur) {
-		if p.prev > 0 && p.cur == 0 {
-			return fmt.Errorf("%w: %s went from %d to 0", ErrCoverage, p.name, p.prev)
-		}
-		if !acceptShrink && float64(p.cur) < minRatio*float64(p.prev) {
-			return fmt.Errorf("%w: %s fell from %d to %d, below %.0f%%", ErrCoverage, p.name, p.prev, p.cur, minRatio*100)
-		}
-	}
-	return nil
-}
-
-type pop struct {
-	name      string
-	prev, cur int
-}
-
-func pops(prev, cur *Populations) []pop {
-	return []pop{
-		{"entries", prev.Entries, cur.Entries},
-		{"entries_with_parts", prev.EntriesWithParts, cur.EntriesWithParts},
-		{"rows_on_tvdb", prev.RowsOnTVDB, cur.RowsOnTVDB},
-		{"episodes_on_tvdb", prev.EpisodesOnTVDB, cur.EpisodesOnTVDB},
-		{"episodes_with_movies", prev.EpisodesWithMovies, cur.EpisodesWithMovies},
-		{"anidb_episode_ids", prev.AniDBEpisodeIDs, cur.AniDBEpisodeIDs},
-	}
 }
 
 const (

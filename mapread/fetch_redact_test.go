@@ -21,10 +21,26 @@ const (
 	cleanAsset  = "https://release-assets.githubusercontent.com/a"
 )
 
-// Every error naming a URL drops its userinfo, query and fragment, a Base
-// refused for its shape is not quoted, and the status, the sentinel and the
-// transport's cause stay matchable.
-func TestErrorsCarryNoSecrets(t *testing.T) {
+// secretCase is a Latest or Fetch failure whose answers carry the secret
+// markers.
+type secretCase struct {
+	replies map[string]reply
+	// want must match with errors.Is, refusal is Refusal's answer.
+	want    error
+	refusal error
+	base    string
+	// at and code are the *StatusError the error carries, none when code is 0.
+	at     string
+	name   string
+	code   int
+	latest bool
+}
+
+// secretCases are the failures whose URLs carry the secret markers: a Base
+// refused for its shape, malformed and refused redirects, statuses after a
+// marked redirect, and transport failures.
+func secretCases(t *testing.T) []secretCase {
+	t.Helper()
 	const (
 		doc       = "https://github.com" + assetPath
 		side      = doc + ".sha256"
@@ -38,18 +54,7 @@ func TestErrorsCarryNoSecrets(t *testing.T) {
 		return r
 	}
 	errDown := errors.New("connection reset")
-	for _, tc := range []struct {
-		replies map[string]reply
-		// want must match with errors.Is, refusal is Refusal's answer.
-		want    error
-		refusal error
-		base    string
-		// at and code are the *StatusError the error carries, none when code is 0.
-		at     string
-		name   string
-		code   int
-		latest bool
-	}{
+	return []secretCase{
 		{name: "a malformed Base on Latest", base: "https://" + userinfo + "ho st/" + queryAndTag, latest: true},
 		{name: "a malformed Base on Fetch", base: "https://" + userinfo + "ho st/" + queryAndTag},
 		{name: "a Base that is not an origin on Latest", base: "https://" + userinfo + "github.com/" + queryAndTag, latest: true},
@@ -133,7 +138,14 @@ func TestErrorsCarryNoSecrets(t *testing.T) {
 			}),
 			want: context.Canceled,
 		},
-	} {
+	}
+}
+
+// Every error naming a URL drops its userinfo, query and fragment, a Base
+// refused for its shape is not quoted, and the status, the sentinel and the
+// transport's cause stay matchable.
+func TestErrorsCarryNoSecrets(t *testing.T) {
+	for _, tc := range secretCases(t) {
 		for _, withRequest := range []bool{true, false} {
 			t.Run(fmt.Sprintf("%s, Response.Request set %t", tc.name, withRequest), func(t *testing.T) {
 				src := Source{Repo: "cplieger/animap", Base: tc.base}
