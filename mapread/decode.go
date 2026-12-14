@@ -19,17 +19,17 @@ import (
 // Limits bound one Decode. A zero field takes DefaultLimits' value.
 type Limits struct {
 	// MaxDocumentBytes caps the whole document.
-	MaxDocumentBytes int64
+	MaxDocumentBytes int64 `json:"max_document_bytes"`
 	// MaxRows caps each table's rows.
-	MaxRows int
+	MaxRows int `json:"max_rows"`
 	// MaxRowBytes caps one encoded row, and the sources and attribution
 	// members.
-	MaxRowBytes int
+	MaxRowBytes int `json:"max_row_bytes"`
 	// MaxEpisodes caps the AniDB episodes all entries' parts name, summed,
 	// what Index.Episodes expands over every entry; and apart from them
 	// the episodes the runs' tmdb_movies name, once per movie, what
 	// Index.AtTMDBMovie expands over every movie.
-	MaxEpisodes int
+	MaxEpisodes int `json:"max_episodes"`
 }
 
 // The default limits are about 2.5 times the 2026-10 document (13.4 MB),

@@ -97,7 +97,12 @@ func redact(raw string) string {
 	return (&url.URL{Scheme: u.Scheme, Host: u.Host, Path: u.Path, RawPath: u.RawPath}).String()
 }
 
+// Error is "HTTP <code>" for a StatusError with no URL, the copy a
+// Refresher's error carries.
 func (e *StatusError) Error() string {
+	if e.URL == "" {
+		return "HTTP " + strconv.Itoa(e.Code)
+	}
 	return e.URL + " answered HTTP " + strconv.Itoa(e.Code)
 }
 
@@ -306,6 +311,22 @@ func location(a answer) (string, error) {
 // ErrTooLarge a body over lim.MaxDocumentBytes; ErrRedirect a redirect
 // off HTTPS or its hosts; Decode its refusals. Nothing else refuses a release.
 func (r Release) Fetch(ctx context.Context, c *http.Client, lim Limits) (Fetched, error) {
+	f, err := r.fetch(ctx, c, lim)
+	if de, ok := errors.AsType[*decodeError](err); ok {
+		return f, de.err
+	}
+	return f, err
+}
+
+// decodeError marks Decode's refusal of a fetched body, so a Refresher can
+// tell Decode's ErrTooLarge, whose text holds no URL, from the download cap's.
+type decodeError struct{ err error }
+
+func (e *decodeError) Error() string { return e.err.Error() }
+func (e *decodeError) Unwrap() error { return e.err }
+
+// fetch is Fetch with Decode's error marked as a *decodeError.
+func (r Release) fetch(ctx context.Context, c *http.Client, lim Limits) (Fetched, error) {
 	if c == nil {
 		return Fetched{}, errors.New("mapread: Fetch needs an HTTP client")
 	}
@@ -344,7 +365,7 @@ func (r Release) Fetch(ctx context.Context, c *http.Client, lim Limits) (Fetched
 	}
 	doc, err := Decode(bytes.NewReader(body), lim)
 	if err != nil {
-		return Fetched{}, err
+		return Fetched{}, &decodeError{err}
 	}
 	return Fetched{Document: doc, Bytes: int64(len(body)), SHA256: sum}, nil
 }
