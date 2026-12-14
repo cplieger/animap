@@ -35,7 +35,7 @@ type Release struct {
 }
 
 // Fetched is a verified, decoded release asset and the SHA-256 its sidecar
-// names.
+// names, as ParseSidecar reads it.
 type Fetched struct {
 	Document *Document
 	// Bytes is the document body's length as read.
@@ -123,8 +123,6 @@ func (e *StatusError) RetryAfterHint() time.Duration { return e.hint }
 var (
 	segmentRE = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
 	tagRE     = regexp.MustCompile(`^v\d{4}\.\d{2}\.\d{2}(\.\d{4})?$`)
-	// sidecarRE is sha256sum's line for the asset.
-	sidecarRE = regexp.MustCompile(`^([0-9a-f]{64}) {2}animap\.json\n?$`)
 	// digestRE is the form GitHub's record gives an asset's digest.
 	digestRE = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 )
@@ -303,8 +301,9 @@ func location(a answer) (string, error) {
 // CheckRedirect is unused. ErrProvenance refuses a record not showing
 // github-actions[bot] made the release and both assets or giving animap.json
 // no sha256 digest, and a body that digest does not name; ErrRelease an
-// undated tag, another release's record or one over 1 MiB; ErrChecksum a bad
-// sidecar; ErrTooLarge a body over lim.MaxDocumentBytes; ErrRedirect a redirect
+// undated tag, another release's record or one over 1 MiB; ErrChecksum a
+// sidecar over 1 KiB, one ParseSidecar refuses, or a body it does not name;
+// ErrTooLarge a body over lim.MaxDocumentBytes; ErrRedirect a redirect
 // off HTTPS or its hosts; Decode its refusals. Nothing else refuses a release.
 func (r Release) Fetch(ctx context.Context, c *http.Client, lim Limits) (Fetched, error) {
 	if c == nil {
@@ -323,24 +322,24 @@ func (r Release) Fetch(ctx context.Context, c *http.Client, lim Limits) (Fetched
 	}
 	lim = lim.orDefault()
 	policy := redirects(append([]string{base.Hostname()}, assetHosts...))
-	asset := base.String() + "/" + r.Source.Repo + "/releases/download/" + r.Tag + "/animap.json"
-	side, err := get(ctx, *c, policy, asset+".sha256", nil, maxSidecarBytes, ErrChecksum)
+	dir := base.String() + "/" + r.Source.Repo + "/releases/download/" + r.Tag + "/"
+	side, err := get(ctx, *c, policy, dir+SidecarName, nil, maxSidecarBytes, ErrChecksum)
 	if err != nil {
 		return Fetched{}, err
 	}
-	m := sidecarRE.FindSubmatch(side)
-	if m == nil {
-		return Fetched{}, fmt.Errorf("%w: %s.sha256 is not one sha256sum line for animap.json", ErrChecksum, r.Tag)
+	want, err := ParseSidecar(side)
+	if err != nil {
+		return Fetched{}, fmt.Errorf("%w: %s animap.json.sha256 is not one sha256sum line for animap.json", ErrChecksum, r.Tag)
 	}
-	body, err := get(ctx, *c, policy, asset, nil, lim.MaxDocumentBytes, ErrTooLarge)
+	body, err := get(ctx, *c, policy, dir+AssetName, nil, lim.MaxDocumentBytes, ErrTooLarge)
 	if err != nil {
 		return Fetched{}, err
 	}
 	sum := sha256.Sum256(body)
-	if hex.EncodeToString(sum[:]) != string(m[1]) {
+	if sum != want {
 		return Fetched{}, fmt.Errorf("%w: %s animap.json does not match its sidecar", ErrChecksum, r.Tag)
 	}
-	if digest != "sha256:"+string(m[1]) {
+	if digest != "sha256:"+hex.EncodeToString(want[:]) {
 		return Fetched{}, fmt.Errorf("%w: %s animap.json is not the body its release record's digest names", ErrProvenance, r.Tag)
 	}
 	doc, err := Decode(bytes.NewReader(body), lim)
@@ -402,18 +401,18 @@ func uploaded(tag string, assets []releaseAsset) (string, error) {
 	var digest string
 	listed := map[string]int{}
 	for _, a := range assets {
-		if a.Name != "animap.json" && a.Name != "animap.json.sha256" {
+		if a.Name != AssetName && a.Name != SidecarName {
 			continue
 		}
 		listed[a.Name]++
 		if a.Uploader.Login != publisher {
 			return "", fmt.Errorf("%w: %s's %s was uploaded by %.64q", ErrProvenance, tag, a.Name, a.Uploader.Login)
 		}
-		if a.Name == "animap.json" {
+		if a.Name == AssetName {
 			digest = a.Digest
 		}
 	}
-	if listed["animap.json"] != 1 || listed["animap.json.sha256"] != 1 {
+	if listed[AssetName] != 1 || listed[SidecarName] != 1 {
 		return "", fmt.Errorf("%w: %s's release record does not list animap.json and its sidecar once each", ErrProvenance, tag)
 	}
 	if !digestRE.MatchString(digest) {

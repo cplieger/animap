@@ -206,6 +206,9 @@ func TestFetchRefuses(t *testing.T) {
 		{name: "a sidecar for another file", want: ErrChecksum, edit: func(f *release) {
 			f.assets[assetPath+".sha256"] = strings.Replace(sidecar(body), "animap.json", "other.json", 1)
 		}},
+		{name: "a binary-mode sidecar", want: ErrChecksum, edit: func(f *release) {
+			f.assets[assetPath+".sha256"] = strings.Replace(sidecar(body), "  ", " *", 1)
+		}},
 		{name: "a sidecar over its cap", want: ErrChecksum, edit: func(f *release) { f.assets[assetPath+".sha256"] = strings.Repeat("0", 2000) }},
 		{name: "a document of another version", want: ErrVersion, edit: func(f *release) {
 			v1 := strings.Replace(body, `"version":2`, `"version":1`, 1)
