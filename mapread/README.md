@@ -2,7 +2,7 @@
 
 mapread gives a Go program the anime id mapping in animap's `animap.json`: which AniDB episodes an AniList entry is, which episodes AniDB lists with their AniDB episode ids, where each lands on TheTVDB, and which TMDB movie it is.
 
-It reads, checks and downloads the version 2 file, keeps a value built from it on the newest release your program accepts, and answers lookups over it in memory. It depends on two small libraries by the same author, [jsonx](https://github.com/cplieger/go/tree/main/jsonx) for capped streaming JSON and [httpclient/v2](https://github.com/cplieger/go/tree/httpclient/v2.0.0-dev.12/httpclient) for the redirect policy and retry rule, needs Go 1.27.5 or later and is licensed under Apache-2.0.
+It reads, checks and downloads the version 2 file, keeps a value built from it on the newest release your program accepts, and answers lookups over it in memory. It depends on two small libraries by the same author, [jsonx](https://github.com/cplieger/go/tree/main/jsonx) for capped streaming JSON and [httpclient/v2](https://github.com/cplieger/go/tree/httpclient/v2.0.0-dev.13/httpclient) for the redirect policy and retry rule, needs Go 1.27.5 or later and is licensed under Apache-2.0.
 
 ## Why use it
 
