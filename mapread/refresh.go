@@ -2,10 +2,14 @@ package mapread
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
+	"os"
+	"syscall"
 	"time"
 
 	"github.com/cplieger/go/httpclient/v2"
@@ -198,7 +202,8 @@ func (e *refreshError) Unwrap() []error { return e.errs }
 
 // refreshErr is err, from Latest or fetch at where, rebuilt as a
 // refreshError: its refusal sentinel, Decode's own error, a copy of its
-// *StatusError with no URL and the context error, never err's own text.
+// *StatusError with no URL, the context error and a transport failure's
+// *causeError, never err's own text.
 func refreshErr(ctx context.Context, where string, err error) error {
 	e := &refreshError{msg: "mapread: " + where + ": "}
 	var status string
@@ -237,7 +242,49 @@ func refreshErr(ctx context.Context, where string, err error) error {
 		e.msg += "request failed"
 		if c := httpclient.CauseOf(err); c != httpclient.CauseUnknown {
 			e.msg += " (" + c.String() + ")"
+			e.errs = append(e.errs, newCauseError(c, err))
 		}
+	}
+	return e
+}
+
+// causeError is a transport failure's Cause, kept in a refreshError's tree in
+// place of the failure, which names the URL. Its text is the cause's name;
+// below it is a representative of the class, holding no URL, host or address,
+// from which httpclient.CauseOf reads the same Cause back.
+type causeError struct {
+	rep error
+	c   httpclient.Cause
+}
+
+func (e *causeError) Error() string { return e.c.String() }
+func (e *causeError) Unwrap() error { return e.rep }
+
+// newCauseError returns c, which httpclient.CauseOf read from err. A body over
+// its cap keeps the cap; the other classes stand for any failure of the class:
+// ECONNREFUSED, ECONNRESET, os.ErrDeadlineExceeded, a *net.DNSError naming no
+// host or server, and a tls.RecordHeaderError with no connection.
+func newCauseError(c httpclient.Cause, err error) *causeError {
+	e := &causeError{c: c}
+	switch c {
+	case httpclient.CauseDNS:
+		e.rep = &net.DNSError{Err: "the host name did not resolve"}
+	case httpclient.CauseRefused:
+		e.rep = syscall.ECONNREFUSED
+	case httpclient.CauseReset:
+		e.rep = syscall.ECONNRESET
+	case httpclient.CauseTimeout:
+		e.rep = os.ErrDeadlineExceeded
+	case httpclient.CauseTLS:
+		e.rep = tls.RecordHeaderError{Msg: "tls: handshake failed"}
+	case httpclient.CauseTooLarge:
+		var limit int64
+		if tl, ok := errors.AsType[*httpclient.ResponseTooLargeError](err); ok {
+			limit = tl.Limit()
+		} else if mb, ok := errors.AsType[*http.MaxBytesError](err); ok {
+			limit = mb.Limit
+		}
+		e.rep = httpclient.NewResponseTooLargeError(limit)
 	}
 	return e
 }
