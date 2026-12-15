@@ -27,6 +27,8 @@ Read the file with `jq` instead if you need a one-off answer from a shell.
 go get github.com/cplieger/animap/mapread@latest
 ```
 
+Before you move to a newer version, read [docs/migrating.md](docs/migrating.md) for the edits each breaking change needs.
+
 ## Usage
 
 ```go
