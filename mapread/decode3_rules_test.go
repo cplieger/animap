@@ -268,6 +268,26 @@ func TestDecodeVersion3Accepts(t *testing.T) {
 			},
 		},
 		{
+			name: "a slot-form target on an aired slot several records share",
+			old:  `{"season":1,"ids":[7001],"episodes":3}],` + ex3OffRuns,
+			new: `{"season":1,"ids":[7001],"episodes":4}],"episodes":[{"season":0,"episode":1,"episode_ids":[9000]},{"season":1,"episode":1,"episode_ids":[9001]},` +
+				`{"season":1,"episode":1,"episode_ids":[9201]},{"season":1,"episode":2,"episode_ids":[9002,9003]}]`,
+			also: [2]string{ex3TVDB1, `"tvdb":[{"season":1,"episode":1}]`},
+			check: func(t *testing.T, x *Index) {
+				for _, id := range []int{9001, 9201} {
+					if got := x.AtTVDBEpisodeID(id); got != nil {
+						t.Errorf("AtTVDBEpisodeID(%d) = %+v, want nil: the slot is ambiguous", id, got)
+					}
+				}
+				if got := x.AtOrderSlot(Official, TVDBEpisode{500, 1, 1}); got != nil {
+					t.Errorf("AtOrderSlot(official S1E1) = %+v, want nil", got)
+				}
+				if got := x.AtTVDB(TVDBEpisode{500, 1, 1}); !reflect.DeepEqual(got, []Landing{regular(1, 1001)}) {
+					t.Errorf("AtTVDB(500 S1E1) = %+v", got)
+				}
+			},
+		},
+		{
 			name: "a slot-form target on a slot of one record",
 			old:  `"tvdb":[{"episode_ids":[9003]}]`, new: `"tvdb":[{"season":1,"episode":3}]`,
 			check: func(t *testing.T, x *Index) {
