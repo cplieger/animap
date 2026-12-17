@@ -43,15 +43,15 @@ func placedID(series, season, episode, id int) Placement {
 	return p
 }
 
-// sample is a small valid document: two anime on one TVDB series, one of
-// them with AniDB's list (a gap at special 3, regular 5 listed past last,
+// sample is a small valid version 2 document: two anime on one TVDB
+// series, one of them with AniDB's list (a gap at special 3, regular 5 listed past last,
 // a special on another series, two specials that are movies, an other
 // episode a row names that AniDB does not list, and TVDB episode ids on
 // three targets, one of them on a slot another target shares without
 // them), a listed film, and entries of every part shape.
 func sample() *Document {
 	return &Document{
-		Version:     Version,
+		Version:     2,
 		GeneratedAt: "2026-10-05T00:00:00Z",
 		Sources:     Sources{Mapping: MappingSource{Revision: "r"}, AniDB: AniDBSource{TitlesDump: "2026-10-04"}},
 		Attribution: Attribution{License: "ODbL-1.0", LicenseURL: "u", ContentsLicense: "DbCL-1.0", ContentsLicenseURL: "u", Notice: "n"},

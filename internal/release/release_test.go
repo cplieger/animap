@@ -17,7 +17,7 @@ import (
 func sample() *mapread.Document {
 	tv := func(ts ...mapread.Target) *[]mapread.Target { return &ts }
 	return &mapread.Document{
-		Version: mapread.Version, GeneratedAt: "2026-10-05T00:00:00Z",
+		Version: 2, GeneratedAt: "2026-10-05T00:00:00Z",
 		Anime: []mapread.Anime{
 			{AniDBID: 2, TVDBID: 3, Last: mapread.Last{Regular: 12, Special: 2}, EpisodesListed: true, Episodes: []mapread.Run{
 				{Kind: mapread.Regular, Start: 1, End: 10, AniDBEpisodeIDs: []int{21, 22, 23, 24, 25, 26, 27, 28, 29, 30}, TVDB: tv(mapread.Target{Season: 1, Episode: 1})},
@@ -107,8 +107,15 @@ func (js jsonSchema) prop(t *testing.T, name string) jsonSchema {
 	return d
 }
 
+// version3Members are, per level, the members only format version 3
+// defines. The schema describes the published format, version 2, so it
+// names none of them; mapread's types hold them for the version 3
+// documents it reads.
+var version3Members = map[string][]string{"document": {"tvdb"}, "anime": {"tmdb_tv_id"}, "run": {"tmdb_tv", "tvdb_order_only"}}
+
 // The JSON Schema and mapread's types name the same members at every
-// level; member names only, never the values each member admits.
+// level, the version 3 members aside; member names only, never the values
+// each member admits.
 func TestJSONSchemaMatchesTheTypes(t *testing.T) {
 	js := readSchema(t)
 	sources := js.def(t, "sources")
@@ -131,7 +138,8 @@ func TestJSONSchemaMatchesTheTypes(t *testing.T) {
 		"part":            {js.def(t, "part"), reflect.TypeFor[mapread.Part]()},
 	} {
 		got := slices.Sorted(maps.Keys(tc.s.Properties))
-		if want := tags(tc.typ); !slices.Equal(got, want) {
+		want := slices.DeleteFunc(tags(tc.typ), func(member string) bool { return slices.Contains(version3Members[name], member) })
+		if !slices.Equal(got, want) {
 			t.Errorf("schema %s properties = %v, want %v", name, got, want)
 		}
 	}

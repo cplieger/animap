@@ -664,6 +664,29 @@ func (r *Run) targets() []Target {
 	return *r.TVDB
 }
 
+// tmdbEpisodeIDs yields each TMDB TV episode a's targets name, with its id.
+func tmdbEpisodeIDs(a *Anime) iter.Seq2[TMDBEpisode, int] {
+	return func(yield func(TMDBEpisode, int) bool) {
+		for i := range a.Episodes {
+			for _, t := range a.Episodes[i].tmdbTargets() {
+				for off, id := range t.EpisodeIDs {
+					if !yield(TMDBEpisode{t.on(a.TMDBTVID), t.Season, t.Episode + off}, id) {
+						return
+					}
+				}
+			}
+		}
+	}
+}
+
+// tmdbTargets is r's TMDB TV targets, none when it states nothing there.
+func (r *Run) tmdbTargets() []TMDBTarget {
+	if r.TMDBTV == nil {
+		return nil
+	}
+	return *r.TMDBTV
+}
+
 // AtTMDBMovie is every AniDB episode stated to be TMDB movie id, by AniDB
 // id, kind and number.
 func (x *Index) AtTMDBMovie(id int) []Landing {

@@ -7,17 +7,36 @@ import (
 )
 
 // validate checks what one row cannot: the table orders, the runs against
-// their row, the TVDB episode ids across rows, every part against the
-// anime it names, and against lim.MaxEpisodes the episodes the parts name
-// and those the runs' movies name.
+// their row, the TVDB and TMDB TV episode ids across rows, every part
+// against the anime it names, and against lim.MaxEpisodes the episodes the
+// parts name and those the runs' movies name. On a version 3 document it
+// first reads the TVDB table, fills each record-form target's slot from it
+// and holds the order-only records to it, then holds every table row to a
+// series the anime name.
 func validate(doc *Document, lim Limits) error {
+	var table *orderTable
+	if doc.Version == Version {
+		var err error
+		if table, err = newOrderTable(doc.TVDB); err != nil {
+			return err
+		}
+	}
 	byID := make(map[int]*Anime, len(doc.Anime))
 	ids := tvdbIDs{byEpisode: map[TVDBEpisode]int{}, byID: map[int]TVDBEpisode{}}
+	tmdb := tmdbIDs{byEpisode: map[TMDBEpisode]int{}, byID: map[int]TMDBEpisode{}}
 	movies := 0
 	for i := range doc.Anime {
 		a := &doc.Anime[i]
 		if i > 0 && a.AniDBID <= doc.Anime[i-1].AniDBID {
 			return invalid("anime", i, "anidb_id %d is not after %d", a.AniDBID, doc.Anime[i-1].AniDBID)
+		}
+		if table != nil {
+			if err := table.fillRecords(a); err != nil {
+				return invalid("anime", i, "%v", err)
+			}
+			if err := table.orderOnly(a); err != nil {
+				return invalid("anime", i, "%v", err)
+			}
 		}
 		if err := validateRuns(a); err != nil {
 			return invalid("anime", i, "%v", err)
@@ -25,11 +44,19 @@ func validate(doc *Document, lim Limits) error {
 		if err := ids.add(a); err != nil {
 			return invalid("anime", i, "%v", err)
 		}
+		if err := tmdb.add(a); err != nil {
+			return invalid("anime", i, "%v", err)
+		}
 		var ok bool
 		if movies, ok = addMovieEpisodes(movies, a, lim.MaxEpisodes); !ok {
 			return fmt.Errorf("%w: the runs' tmdb_movies name more than %d AniDB episodes", ErrTooLarge, lim.MaxEpisodes)
 		}
 		byID[a.AniDBID] = a
+	}
+	if table != nil {
+		if err := table.named(doc); err != nil {
+			return err
+		}
 	}
 	return validateEntries(doc.Entries, byID, lim)
 }
@@ -147,8 +174,11 @@ func validateRun(a *Anime, i int) error {
 	if err := runTargets(a.TVDBID, r.TVDB); err != nil {
 		return err
 	}
+	if err := runTMDB(a.TMDBTVID, r.TMDBTV); err != nil {
+		return err
+	}
 	noTVDB := r.TVDB == nil && a.TVDBID == 0 || r.TVDB != nil && len(*r.TVDB) == 0
-	if r.AniDBEpisodeIDs == nil && r.TMDBMovies == nil && noTVDB {
+	if r.AniDBEpisodeIDs == nil && r.TMDBMovies == nil && noTVDB && noTMDBTV(r) {
 		return errors.New("lists no AniDB episode and states no landing, which no run says")
 	}
 	return nil
@@ -186,10 +216,10 @@ func targetBefore(a, b Target, row int) bool {
 
 // runRange holds r's ids and end to its row: ids only with AniDB's list,
 // and an end past last only on regular episodes AniDB lists past the
-// count, which state no landing.
+// count, which state nothing on TVDB, TMDB TV or TMDB movies.
 func runRange(a *Anime, r *Run) error {
 	listed := r.AniDBEpisodeIDs != nil
-	pastCount := r.Kind == Regular && listed && r.TVDB == nil && r.TMDBMovies == nil
+	pastCount := r.Kind == Regular && listed && r.TVDB == nil && r.TMDBMovies == nil && r.TMDBTV == nil && r.TVDBOrderOnly == nil
 	switch last := a.Last.Of(r.Kind); {
 	case listed && !a.EpisodesListed:
 		return errors.New("lists AniDB episode ids on a row without episodes_listed")
