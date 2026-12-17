@@ -245,7 +245,17 @@ func (d *decoder) stream(what string, err error) error {
 // table.
 var documentMembers = [...]string{"generated_at", "sources", "attribution", "anime", "entries", keyTVDB}
 
-const keyTVDB = "tvdb"
+// Member names the decoder reads in more than one place.
+const (
+	keyTVDB       = "tvdb"
+	keyTVDBID     = "tvdb_id"
+	keyType       = "type"
+	keyEpisodes   = "episodes"
+	keySeries     = "series"
+	keySeason     = "season"
+	keyEpisode    = "episode"
+	keyEpisodeIDs = "episode_ids"
+)
 
 // reserved is the error for a member only version 3 defines, in a version
 // 2 document.
@@ -300,12 +310,9 @@ func (d *decoder) members(doc *Document) error {
 		}
 		keys[f] = true
 		i := indexOf(list, key)
-		if i < 0 && key == keyTVDB {
-			return fmt.Errorf("%w: %w", ErrInvalid, reserved(key))
-		}
 		if i < 0 {
-			if err := d.dec.Skip(); err != nil {
-				return d.stream(key, err)
+			if err := d.unknown(key); err != nil {
+				return err
 			}
 			continue
 		}
@@ -318,6 +325,18 @@ func (d *decoder) members(doc *Document) error {
 		}
 	}
 	return d.finish(got, list)
+}
+
+// unknown skips a member this document's version does not have, and
+// refuses tvdb, version 3's, on a version 2 document.
+func (d *decoder) unknown(key string) error {
+	if key == keyTVDB {
+		return fmt.Errorf("%w: %w", ErrInvalid, reserved(key))
+	}
+	if err := d.dec.Skip(); err != nil {
+		return d.stream(key, err)
+	}
+	return nil
 }
 
 // finish reads the closing brace, then refuses a document holding got of
@@ -358,8 +377,8 @@ func indexOf(list []string, s string) int {
 }
 
 // close reads the document's closing brace. A caller runs it before
-// judging the members it read: built with GOEXPERIMENT=nojsonv2,
-// encoding/json's More answers false at a cut or failed stream too.
+// judging the members it read, so a cut or failed stream is reported as
+// such whatever More answered there.
 func (d *decoder) close() error {
 	if err := d.dec.Close(); err != nil {
 		return d.stream("document end", err)
@@ -713,9 +732,9 @@ func (w *walker) anime(a *Anime) error {
 		switch key {
 		case "anidb_id":
 			return true, w.integer(key, &a.AniDBID, 1)
-		case "type":
+		case keyType:
 			return true, w.typ(key, &a.Type)
-		case "tvdb_id":
+		case keyTVDBID:
 			return true, w.integer(key, &a.TVDBID, 1)
 		case "tmdb_tv_id":
 			return w.only3(key, func() error { return w.integer(key, &a.TMDBTVID, 1) })
@@ -725,7 +744,7 @@ func (w *walker) anime(a *Anime) error {
 			return true, w.last(&a.Last)
 		case "episodes_listed":
 			return true, w.isTrue(key, &a.EpisodesListed)
-		case "episodes":
+		case keyEpisodes:
 			return true, w.runs(&a.Episodes)
 		}
 		return false, nil
@@ -756,7 +775,7 @@ func (w *walker) last(l *Last) error {
 }
 
 func (w *walker) runs(dst *[]Run) error {
-	n, err := w.array("episodes", func(i int) error {
+	n, err := w.array(keyEpisodes, func(i int) error {
 		var r Run
 		if err := w.run(fmt.Sprintf("episodes[%d]", i), &r); err != nil {
 			return err
@@ -771,31 +790,7 @@ func (w *walker) runs(dst *[]Run) error {
 }
 
 func (w *walker) run(what string, r *Run) error {
-	_, err := w.object(what, func(key string) (bool, error) {
-		switch key {
-		case "kind":
-			return true, w.kind(what+".kind", &r.Kind)
-		case "start":
-			return true, w.number(what+".start", &r.Start, 1)
-		case "end":
-			return true, w.number(what+".end", &r.End, 1)
-		case "anidb_episode_ids":
-			return true, w.episodeIDs(what+".anidb_episode_ids", &r.AniDBEpisodeIDs)
-		case keyTVDB:
-			r.TVDB = &[]Target{}
-			return true, w.targets(what+".tvdb", r.TVDB)
-		case "tvdb_order_only":
-			return w.only3(what+".tvdb_order_only", func() error { return w.orderOnly(what+".tvdb_order_only", &r.TVDBOrderOnly) })
-		case "tmdb_tv":
-			return w.only3(what+".tmdb_tv", func() error {
-				r.TMDBTV = &[]TMDBTarget{}
-				return w.tmdbTargets(what+".tmdb_tv", r.TMDBTV)
-			})
-		case "tmdb_movies":
-			return true, w.ascendingInts(what+".tmdb_movies", &r.TMDBMovies)
-		}
-		return false, nil
-	})
+	_, err := w.object(what, func(key string) (bool, error) { return w.runMember(what, r, key) })
 	switch {
 	case err != nil:
 		return err
@@ -807,6 +802,34 @@ func (w *walker) run(what string, r *Run) error {
 		return fmt.Errorf("%s has %d AniDB episode ids for %d episodes", what, len(r.AniDBEpisodeIDs), r.End-r.Start+1)
 	}
 	return targetSpans(what, r)
+}
+
+// runMember reads member key of run what into r, false for a member it
+// does not know.
+func (w *walker) runMember(what string, r *Run, key string) (bool, error) {
+	switch key {
+	case "kind":
+		return true, w.kind(what+".kind", &r.Kind)
+	case "start":
+		return true, w.number(what+".start", &r.Start, 1)
+	case "end":
+		return true, w.number(what+".end", &r.End, 1)
+	case "anidb_episode_ids":
+		return true, w.episodeIDs(what+".anidb_episode_ids", &r.AniDBEpisodeIDs)
+	case keyTVDB:
+		r.TVDB = &[]Target{}
+		return true, w.targets(what+".tvdb", r.TVDB)
+	case "tvdb_order_only":
+		return w.only3(what+".tvdb_order_only", func() error { return w.orderOnly(what+".tvdb_order_only", &r.TVDBOrderOnly) })
+	case "tmdb_tv":
+		return w.only3(what+".tmdb_tv", func() error {
+			r.TMDBTV = &[]TMDBTarget{}
+			return w.tmdbTargets(what+".tmdb_tv", r.TMDBTV)
+		})
+	case "tmdb_movies":
+		return true, w.ascendingInts(what+".tmdb_movies", &r.TMDBMovies)
+	}
+	return false, nil
 }
 
 // targetSpans holds each of r's targets to the run's span: one TVDB
@@ -838,16 +861,32 @@ func targetSpans(what string, r *Run) error {
 			}
 		}
 	}
+	return orderOnlySpans(what, span, r)
+}
+
+// orderOnlySpans holds each order-only object of r to one record per
+// episode, span of them, and refuses an episode for which two objects
+// name one record. It walks each episode's records once, with a map from
+// each record to the first object naming it, so the work is the records
+// r holds.
+func orderOnlySpans(what string, span int, r *Run) error {
 	for j, o := range r.TVDBOrderOnly {
 		if len(o.EpisodeIDs) != span {
 			return fmt.Errorf("%s.tvdb_order_only[%d] has %d TVDB records for %d episodes", what, j, len(o.EpisodeIDs), span)
 		}
-		for off, id := range o.EpisodeIDs {
-			for k := range j {
-				if r.TVDBOrderOnly[k].EpisodeIDs[off] == id {
-					return fmt.Errorf("%s.tvdb_order_only[%d] names record %d for episode %d, as tvdb_order_only[%d] does", what, j, id, r.Start+off, k)
-				}
+	}
+	if len(r.TVDBOrderOnly) < 2 {
+		return nil
+	}
+	first := make(map[int]int, len(r.TVDBOrderOnly))
+	for off := range span {
+		clear(first)
+		for j, o := range r.TVDBOrderOnly {
+			id := o.EpisodeIDs[off]
+			if k, ok := first[id]; ok {
+				return fmt.Errorf("%s.tvdb_order_only[%d] names record %d for episode %d, as tvdb_order_only[%d] does", what, j, id, r.Start+off, k)
 			}
+			first[id] = j
 		}
 	}
 	return nil
@@ -878,13 +917,13 @@ func (w *walker) targets(what string, dst *[]Target) error {
 		t := Target{Season: -1}
 		_, err := w.object(at, func(key string) (bool, error) {
 			switch key {
-			case "series":
+			case keySeries:
 				return true, w.integer(at+".series", &t.Series, 1)
-			case "season":
+			case keySeason:
 				return true, w.number(at+".season", &t.Season, 0)
-			case "episode":
+			case keyEpisode:
 				return true, w.number(at+".episode", &t.Episode, 1)
-			case "episode_ids":
+			case keyEpisodeIDs:
 				return true, w.episodeIDs(at+".episode_ids", &t.EpisodeIDs)
 			case "default":
 				return true, w.isTrue(at+".default", &t.Default)
@@ -918,11 +957,11 @@ func (w *walker) tmdbTargets(what string, dst *[]TMDBTarget) error {
 			switch key {
 			case "show":
 				return true, w.integer(at+".show", &t.Show, 1)
-			case "season":
+			case keySeason:
 				return true, w.number(at+".season", &t.Season, 0)
-			case "episode":
+			case keyEpisode:
 				return true, w.number(at+".episode", &t.Episode, 1)
-			case "episode_ids":
+			case keyEpisodeIDs:
 				return true, w.episodeIDs(at+".episode_ids", &t.EpisodeIDs)
 			}
 			return false, nil
@@ -947,9 +986,9 @@ func (w *walker) orderOnly(what string, dst *[]OrderOnly) error {
 		var o OrderOnly
 		_, err := w.object(at, func(key string) (bool, error) {
 			switch key {
-			case "series":
+			case keySeries:
 				return true, w.integer(at+".series", &o.Series, 1)
-			case "episode_ids":
+			case keyEpisodeIDs:
 				return true, w.episodeIDs(at+".episode_ids", &o.EpisodeIDs)
 			}
 			return false, nil
@@ -974,7 +1013,7 @@ func (w *walker) entry(e *Entry) error {
 		switch key {
 		case "anilist_id":
 			return true, w.integer(key, &e.AniListID, 1)
-		case "type":
+		case keyType:
 			return true, w.typ(key, &e.Type)
 		case "ids":
 			e.IDs = &IDs{}

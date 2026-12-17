@@ -13,7 +13,7 @@ import (
 func (w *walker) seriesOrders(s *SeriesOrders) error {
 	_, err := w.object("tvdb row", func(key string) (bool, error) {
 		switch key {
-		case "series":
+		case keySeries:
 			return true, w.integer(key, &s.Series, 1)
 		case "dead":
 			return true, w.isTrue(key, &s.Dead)
@@ -52,7 +52,7 @@ func (w *walker) order(at string, o *Order) error {
 	o.ID = -1
 	_, err := w.object(at, func(key string) (bool, error) {
 		switch key {
-		case "type":
+		case keyType:
 			return true, w.nonEmpty(at+".type", &o.Type)
 		case "id":
 			return true, w.integer(at+".id", &o.ID, 1)
@@ -64,7 +64,7 @@ func (w *walker) order(at string, o *Order) error {
 			return true, w.records(at+".records", &o.Records)
 		case "seasons":
 			return true, w.seasonCounts(at+".seasons", &o.Seasons)
-		case "episodes":
+		case keyEpisodes:
 			return true, w.orderRuns(at+".episodes", &o.Episodes)
 		}
 		return false, nil
@@ -108,11 +108,11 @@ func (w *walker) seasonCounts(what string, dst *[]SeasonCount) error {
 		c := SeasonCount{Season: -1, Episodes: -1}
 		_, err := w.object(at, func(key string) (bool, error) {
 			switch key {
-			case "season":
+			case keySeason:
 				return true, w.number(at+".season", &c.Season, 0)
 			case "ids":
 				return true, w.ascendingInts(at+".ids", &c.IDs)
-			case "episodes":
+			case keyEpisodes:
 				return true, w.number(at+".episodes", &c.Episodes, 0)
 			}
 			return false, nil
@@ -138,11 +138,11 @@ func (w *walker) orderRuns(what string, dst *[]OrderRun) error {
 		r := OrderRun{Season: -1}
 		_, err := w.object(at, func(key string) (bool, error) {
 			switch key {
-			case "season":
+			case keySeason:
 				return true, w.number(at+".season", &r.Season, 0)
-			case "episode":
+			case keyEpisode:
 				return true, w.number(at+".episode", &r.Episode, 1)
-			case "episode_ids":
+			case keyEpisodeIDs:
 				return true, w.episodeIDs(at+".episode_ids", &r.EpisodeIDs)
 			}
 			return false, nil
@@ -171,19 +171,8 @@ func (w *walker) orderRuns(what string, dst *[]OrderRun) error {
 // id, each type once; Records against its own ids; and each order's
 // seasons and runs.
 func checkSeriesRow(s *SeriesOrders) error {
-	switch {
-	case s.Series == 0:
-		return errors.New("series is missing")
-	case s.Dead && (s.Orders != nil || s.OrdersIncomplete):
-		return errors.New("a dead row has orders or orders_incomplete")
-	case s.Dead && s.MergedInto == s.Series:
-		return fmt.Errorf("merged_into is the row's own series %d", s.Series)
-	case !s.Dead && s.MergedInto > 0:
-		return errors.New("a live row has merged_into")
-	case !s.Dead && s.Orders == nil:
-		return errors.New("a live row has no orders")
-	case s.Dead:
-		return nil
+	if err := checkRowForm(s); err != nil || s.Dead {
+		return err
 	}
 	if s.Orders[0].Type != Official {
 		return fmt.Errorf("orders[0] is %.32q, not the official order", s.Orders[0].Type)
@@ -207,6 +196,25 @@ func checkSeriesRow(s *SeriesOrders) error {
 		if err := checkOrder(o, aired); err != nil {
 			return fmt.Errorf("orders[%d] (%.32q): %w", i, o.Type, err)
 		}
+	}
+	return nil
+}
+
+// checkRowForm holds a row to one of its two forms: live (orders, no
+// dead, no merged_into) or dead (dead, no orders, no orders_incomplete,
+// a merged_into other than its own series).
+func checkRowForm(s *SeriesOrders) error {
+	switch {
+	case s.Series == 0:
+		return errors.New("series is missing")
+	case s.Dead && (s.Orders != nil || s.OrdersIncomplete):
+		return errors.New("a dead row has orders or orders_incomplete")
+	case s.Dead && s.MergedInto == s.Series:
+		return fmt.Errorf("merged_into is the row's own series %d", s.Series)
+	case !s.Dead && s.MergedInto > 0:
+		return errors.New("a live row has merged_into")
+	case !s.Dead && s.Orders == nil:
+		return errors.New("a live row has no orders")
 	}
 	return nil
 }
@@ -300,31 +308,49 @@ type orderSlot struct{ season, episode int }
 // episode and first id; a slot holding several records written as one run
 // per record; every other run maximal.
 func checkOrderRuns(runs []OrderRun) error {
-	held := map[orderSlot]int{}
+	held := heldSlots{}
 	for _, r := range runs {
 		for i := range r.EpisodeIDs {
 			held[orderSlot{r.Season, r.Episode + i}]++
 		}
 	}
-	shared := func(r OrderRun, i int) bool { return held[orderSlot{r.Season, r.Episode + i}] > 1 }
-	for j, r := range runs {
-		if len(r.EpisodeIDs) > 1 {
-			for i := range r.EpisodeIDs {
-				if shared(r, i) {
-					return fmt.Errorf("episodes[%d] covers S%dE%d, which holds several records, so each is its own run", j, r.Season, r.Episode+i)
-				}
+	for j := range runs {
+		var prev *OrderRun
+		if j > 0 {
+			prev = &runs[j-1]
+		}
+		if err := held.checkRun(prev, &runs[j]); err != nil {
+			return fmt.Errorf("episodes[%d] %w", j, err)
+		}
+	}
+	return nil
+}
+
+// heldSlots is how many records an order places at each slot.
+type heldSlots map[orderSlot]int
+
+// shared reports whether r's episode i is on a slot holding several
+// records.
+func (h heldSlots) shared(r *OrderRun, i int) bool { return h[orderSlot{r.Season, r.Episode + i}] > 1 }
+
+// checkRun holds run r, after prev or first when prev is nil, to the
+// canonical form: a run of several records covers no slot that holds
+// several, and r sorts after prev and does not continue it.
+func (h heldSlots) checkRun(prev, r *OrderRun) error {
+	if len(r.EpisodeIDs) > 1 {
+		for i := range r.EpisodeIDs {
+			if h.shared(r, i) {
+				return fmt.Errorf("covers S%dE%d, which holds several records, so each is its own run", r.Season, r.Episode+i)
 			}
 		}
-		if j == 0 {
-			continue
-		}
-		p := runs[j-1]
-		if cmp.Or(cmp.Compare(p.Season, r.Season), cmp.Compare(p.Episode, r.Episode), cmp.Compare(p.EpisodeIDs[0], r.EpisodeIDs[0])) >= 0 {
-			return fmt.Errorf("episodes[%d] is not after the run before it", j)
-		}
-		if p.Season == r.Season && p.Episode+len(p.EpisodeIDs) == r.Episode && !shared(p, len(p.EpisodeIDs)-1) && !shared(r, 0) {
-			return fmt.Errorf("episodes[%d] continues the run before it, so the two are one run", j)
-		}
+	}
+	switch {
+	case prev == nil:
+		return nil
+	case cmp.Or(cmp.Compare(prev.Season, r.Season), cmp.Compare(prev.Episode, r.Episode), cmp.Compare(prev.EpisodeIDs[0], r.EpisodeIDs[0])) >= 0:
+		return errors.New("is not after the run before it")
+	case prev.Season == r.Season && prev.Episode+len(prev.EpisodeIDs) == r.Episode && !h.shared(prev, len(prev.EpisodeIDs)-1) && !h.shared(r, 0):
+		return errors.New("continues the run before it, so the two are one run")
 	}
 	return nil
 }

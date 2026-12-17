@@ -44,3 +44,20 @@ func BenchmarkMovies(b *testing.B) {
 		})
 	}
 }
+
+// BenchmarkNewIndexWideRuns indexes rows whose one run spans every
+// regular number and names nothing per episode: the work follows the
+// rows, not the numbers their runs span.
+func BenchmarkNewIndexWideRuns(b *testing.B) {
+	doc := &Document{}
+	for i := range 64 {
+		doc.Anime = append(doc.Anime, Anime{
+			AniDBID: i + 1, Type: "TV", Last: Last{Regular: maxNumber},
+			Episodes: []Run{{Kind: Regular, Start: 1, End: maxNumber, TVDB: &[]Target{}}},
+		})
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		NewIndex(doc)
+	}
+}

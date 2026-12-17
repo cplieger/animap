@@ -36,7 +36,7 @@ var recordForm = jsonv2.MarshalToFunc(func(enc *jsontext.Encoder, t Target) erro
 	if t.EpisodeIDs == nil {
 		return errors.ErrUnsupported
 	}
-	return jsonv2.MarshalEncode(enc, struct {
+	return jsonv2.MarshalEncode(enc, struct { //nolint:govet // fieldalignment: member order is the record form's JSON order
 		Series     int   `json:"series,omitzero"`
 		EpisodeIDs []int `json:"episode_ids"`
 		Default    bool  `json:"default,omitzero"`

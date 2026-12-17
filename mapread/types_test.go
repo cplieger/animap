@@ -171,3 +171,15 @@ func TestTMDBTVShows(t *testing.T) {
 		})
 	}
 }
+
+// Versions answers a fresh slice each call, so a caller may change it.
+func TestVersions(t *testing.T) {
+	got := Versions()
+	if !slices.Equal(got, []int{2, Version}) {
+		t.Fatalf("Versions() = %v, want [2 %d]", got, Version)
+	}
+	got[0] = 0
+	if again := Versions(); !slices.Equal(again, []int{2, Version}) {
+		t.Errorf("Versions() after a change to its last answer = %v", again)
+	}
+}

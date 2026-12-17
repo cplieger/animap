@@ -26,7 +26,7 @@ type tableRow struct {
 // the document; a record in one row only.
 func newOrderTable(rows []SeriesOrders) (*orderTable, error) {
 	t := &orderTable{rows: make(map[int]*tableRow, len(rows))}
-	seasonIDs, recordRow := map[int]int{}, map[int]int{}
+	ids := tableIDs{seasons: map[int]int{}, records: map[int]int{}}
 	for i := range rows {
 		s := &rows[i]
 		if i > 0 && s.Series <= rows[i-1].Series {
@@ -34,34 +34,54 @@ func newOrderTable(rows []SeriesOrders) (*orderTable, error) {
 		}
 		tr := &tableRow{row: s, aired: map[int]orderSlot{}, held: map[orderSlot]int{}, others: map[int]bool{}}
 		for j := range s.Orders {
-			o := &s.Orders[j]
-			for k, c := range o.Seasons {
-				for _, id := range c.IDs {
-					if had, ok := seasonIDs[id]; ok {
-						return nil, invalid(keyTVDB, i, "orders[%d].seasons[%d]: season %d's record %d is also in series %d", j, k, c.Season, id, had)
-					}
-					seasonIDs[id] = s.Series
-				}
-			}
-			for n, r := range o.Episodes {
-				for k, id := range r.EpisodeIDs {
-					if had, ok := recordRow[id]; ok && had != s.Series {
-						return nil, invalid(keyTVDB, i, "orders[%d].episodes[%d]: record %d is also in series %d", j, n, id, had)
-					}
-					recordRow[id] = s.Series
-					at := orderSlot{r.Season, r.Episode + k}
-					if j == 0 {
-						tr.aired[id] = at
-						tr.held[at]++
-					} else {
-						tr.others[id] = true
-					}
-				}
+			if err := ids.addOrder(tr, j); err != nil {
+				return nil, invalid(keyTVDB, i, "orders[%d].%v", j, err)
 			}
 		}
 		t.rows[s.Series] = tr
 	}
 	return t, nil
+}
+
+// tableIDs is the series each season record id and each episode record
+// read so far is in.
+type tableIDs struct{ seasons, records map[int]int }
+
+// addOrder adds order j of tr's row to ids and tr: its season records,
+// each once in the document, and its episode records, each in one row
+// only, the official order's at their slots.
+func (ids tableIDs) addOrder(tr *tableRow, j int) error {
+	series, o := tr.row.Series, &tr.row.Orders[j]
+	for k, c := range o.Seasons {
+		for m, id := range c.IDs {
+			if had, ok := ids.seasons[id]; ok {
+				return fmt.Errorf("seasons[%d].ids[%d]: season record %d is also in series %d", k, m, id, had)
+			}
+			ids.seasons[id] = series
+		}
+	}
+	for n, r := range o.Episodes {
+		for k, id := range r.EpisodeIDs {
+			if had, ok := ids.records[id]; ok && had != series {
+				return fmt.Errorf("episodes[%d].episode_ids[%d]: record %d is also in series %d", n, k, id, had)
+			}
+			ids.records[id] = series
+			tr.add(j, id, orderSlot{r.Season, r.Episode + k})
+		}
+	}
+	return nil
+}
+
+// add records that order j places record id at slot at: on the
+// official order, the record's slot and the slot's count; on another,
+// only that the order places it.
+func (tr *tableRow) add(j, id int, at orderSlot) {
+	if j == 0 {
+		tr.aired[id] = at
+		tr.held[at]++
+		return
+	}
+	tr.others[id] = true
 }
 
 // live is the live row of series, nil for none or a dead one.

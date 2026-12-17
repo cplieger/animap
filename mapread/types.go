@@ -206,6 +206,8 @@ func resolved(own, row int) int {
 // OrderOnly is TVDB records of Series, 0 for the row's TVDBID, that only a
 // non-official order places: EpisodeIDs[i] is the record the run's episode
 // Start+i is.
+//
+//nolint:govet // fieldalignment: member order is the published JSON order
 type OrderOnly struct {
 	Series     int   `json:"series,omitempty"`
 	EpisodeIDs []int `json:"episode_ids"`
@@ -276,6 +278,8 @@ const (
 // SeasonCount is one season of an order: IDs are the TVDB season records
 // numbered that season, ascending, nil when none lists it, and Episodes
 // the number of placements the order has in it.
+//
+//nolint:govet // fieldalignment: member order is the published JSON order
 type SeasonCount struct {
 	Season   int   `json:"season"`
 	IDs      []int `json:"ids,omitempty"`
@@ -284,6 +288,8 @@ type SeasonCount struct {
 
 // OrderRun is consecutive episodes of one season of an order: record
 // EpisodeIDs[i] sits at episode Episode+i.
+//
+//nolint:govet // fieldalignment: member order is the published JSON order
 type OrderRun struct {
 	Season     int   `json:"season"`
 	Episode    int   `json:"episode"`
@@ -298,6 +304,9 @@ type OrderRun struct {
 // series, TMDB TV statements of the same form whose targets keep their
 // show and season and are each one episode on, and equal TMDBMovies.
 // Decode refuses a document holding such a pair; a producer merges it.
+// A version 3 record-form target is compared by the aired slot Decode
+// fills in its Season and Episode, so a producer that builds one from
+// its ids sets that slot first.
 func (r *Run) ExtendedBy(next *Run) bool {
 	if r.Kind != next.Kind || r.End != next.Start-1 || (r.AniDBEpisodeIDs == nil) != (next.AniDBEpisodeIDs == nil) {
 		return false

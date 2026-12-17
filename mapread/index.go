@@ -2,6 +2,7 @@ package mapread
 
 import (
 	"cmp"
+	"fmt"
 	"iter"
 	"slices"
 	"sort"
@@ -258,9 +259,11 @@ func NewIndex(doc *Document) *Index {
 // addAnime indexes row i under its id, each series and show it may land
 // on, each TVDB and TMDB episode id its targets give, each order-only
 // record's episodes and each movie its runs state. Rows come in AniDB id
-// order, runs in kind and number order, and each run's episodes are walked
-// in number order across its objects, so each record's episodes are in
-// AtTVDB's order; Decode refuses an episode naming one record twice.
+// order, runs in kind and number order, and a run with order-only objects
+// has its episodes walked in number order across them, so each record's
+// episodes are in AtTVDB's order; Decode refuses an episode naming one
+// record twice. Only such a run is walked by number, so the work is the
+// ids the file holds, never the numbers a run spans.
 func (x *Index) addAnime(i int) {
 	a := &x.doc.Anime[i]
 	x.anime[a.AniDBID] = i
@@ -277,17 +280,25 @@ func (x *Index) addAnime(i int) {
 		x.tmdbIDs[g.id] = g.ep
 	}
 	for j := range a.Episodes {
-		r := &a.Episodes[j]
+		x.addRun(i, &a.Episodes[j])
+	}
+}
+
+// addRun indexes run r of row i: each order-only record's episodes, in
+// number order across r's objects, and each movie r states.
+func (x *Index) addRun(i int, r *Run) {
+	aid := x.doc.Anime[i].AniDBID
+	if len(r.TVDBOrderOnly) > 0 {
 		for off := range r.End - r.Start + 1 {
 			for _, o := range r.TVDBOrderOnly {
 				id := o.EpisodeIDs[off]
-				x.orderOnly[id] = append(x.orderOnly[id], Landing{AniDBEpisode: episodeAt(a.AniDBID, r, off), OrderOnly: true})
+				x.orderOnly[id] = append(x.orderOnly[id], Landing{AniDBEpisode: episodeAt(aid, r, off), OrderOnly: true})
 			}
 		}
-		for _, m := range r.TMDBMovies {
-			if rows := x.movies[m]; len(rows) == 0 || rows[len(rows)-1] != i {
-				x.movies[m] = append(rows, i)
-			}
+	}
+	for _, m := range r.TMDBMovies {
+		if rows := x.movies[m]; len(rows) == 0 || rows[len(rows)-1] != i {
+			x.movies[m] = append(rows, i)
 		}
 	}
 }
@@ -464,17 +475,14 @@ func named(a *Anime, k Kind, n int) AniDBEpisode {
 // Routes are what e reaches through its parts.
 func (x *Index) Routes(e Entry) Routes {
 	var r Routes
-	seen := map[int]bool{}
+	seen, films := map[int]bool{}, map[string]int{}
 	for _, p := range e.Parts {
 		a := x.row(p.AniDBID)
 		if a == nil {
 			continue
 		}
 		r.addPart(a, p, seen)
-		k, from, to := partRange(a, p)
-		for n := from; n <= to; n++ {
-			r.addFilm(covering(a.Episodes, k, n), named(a, k, n))
-		}
+		r.addFilms(a, p, films)
 	}
 	return r
 }
@@ -505,19 +513,38 @@ func (r *Routes) addSeries(seen map[int]bool, s int) {
 	}
 }
 
-// addFilm adds ep to the film its run, nil for none, states, else to
-// NoFilm.
-func (r *Routes) addFilm(run *Run, ep AniDBEpisode) {
-	if run == nil || run.TMDBMovies == nil {
-		r.NoFilm++
-		return
+// addFilms adds each of p's AniDB episodes, in number order, to the film
+// its run states, else to NoFilm. It walks p's runs once, and films
+// holds each film's place in r.Films by its movies, so a run finds its
+// film once for all its episodes.
+func (r *Routes) addFilms(a *Anime, p Part, films map[string]int) {
+	k, from, to := partRange(a, p)
+	o, runs, n := k.order(), a.Episodes, from
+	i := sort.Search(len(runs), func(i int) bool {
+		ro := runs[i].Kind.order()
+		return ro > o || ro == o && runs[i].End >= from
+	})
+	for ; i < len(runs) && runs[i].Kind == k && runs[i].Start <= to; i++ {
+		run := &runs[i]
+		lo, hi := max(run.Start, n), min(run.End, to)
+		r.NoFilm += lo - n
+		n = hi + 1
+		if run.TMDBMovies == nil {
+			r.NoFilm += hi - lo + 1
+			continue
+		}
+		key := fmt.Sprint(run.TMDBMovies)
+		f, ok := films[key]
+		if !ok {
+			f = len(r.Films)
+			films[key] = f
+			r.Films = append(r.Films, FilmRoute{TMDBMovies: slices.Clone(run.TMDBMovies)})
+		}
+		for off := lo - run.Start; off <= hi-run.Start; off++ {
+			r.Films[f].Refs = append(r.Films[f].Refs, episodeAt(a.AniDBID, run, off))
+		}
 	}
-	i := slices.IndexFunc(r.Films, func(f FilmRoute) bool { return slices.Equal(f.TMDBMovies, run.TMDBMovies) })
-	if i < 0 {
-		i = len(r.Films)
-		r.Films = append(r.Films, FilmRoute{TMDBMovies: slices.Clone(run.TMDBMovies)})
-	}
-	r.Films[i].Refs = append(r.Films[i].Refs, ep)
+	r.NoFilm += max(to-n+1, 0)
 }
 
 // crossed yields, in episode order, each run of kind k holding an episode
@@ -879,22 +906,26 @@ func reachOf[T located](a *Anime, on, row int, list func(*Run) []T) (reach, bool
 			continue
 		}
 		for _, t := range list(r) {
-			if resolved(t.own(), row) != on {
-				continue
+			if resolved(t.own(), row) == on {
+				season, episode := t.key()
+				rc.widen(OrderSlot{season, episode}, OrderSlot{season, episode + r.End - r.Start}, !t.byDefault(), !found)
+				found = true
 			}
-			season, episode := t.key()
-			first, last := OrderSlot{season, episode}, OrderSlot{season, episode + r.End - r.Start}
-			if !found || slotBefore(first, rc.first) {
-				rc.first = first
-			}
-			if !found || slotBefore(rc.last, last) {
-				rc.last = last
-			}
-			rc.exact = rc.exact && !t.byDefault()
-			found = true
 		}
 	}
 	return rc, found
+}
+
+// widen makes rc reach from first to last, or only them for a first
+// landing, exact while every landing is.
+func (rc *reach) widen(first, last OrderSlot, exact, only bool) {
+	if only || slotBefore(first, rc.first) {
+		rc.first = first
+	}
+	if only || slotBefore(rc.last, last) {
+		rc.last = last
+	}
+	rc.exact = rc.exact && exact
 }
 
 func slotBefore(a, b OrderSlot) bool {

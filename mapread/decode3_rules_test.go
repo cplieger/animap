@@ -97,9 +97,9 @@ func TestDecodeVersion3Refuses(t *testing.T) {
 		{"3: a TMDB id of 0", ex3TMDB1, tmdb(`{"season":1,"episode":1,"episode_ids":[0]}`), ErrInvalid, "tmdb_tv[0].episode_ids[0]"},
 		{"3: a TMDB target with no ids", ex3TMDB1, tmdb(`{"season":1,"episode":1}`), ErrInvalid, "tmdb_tv[0] needs season, episode and episode_ids"},
 
-		{"4: TMDB targets out of order", ex3TMDB1, tmdb(`{"season":1,"episode":1,"episode_ids":[50001]},{"season":0,"episode":5,"episode_ids":[50009]}`), ErrInvalid, "tmdb_tv[1] is not after the one before it"},
-		{"4: a repeated TMDB target", ex3TMDB1, tmdb(`{"season":1,"episode":1,"episode_ids":[50001]},{"season":1,"episode":1,"episode_ids":[50001]}`), ErrInvalid, "tmdb_tv[1] is not after the one before it"},
-		{"4: a show below the row's after a target on the row's", ex3TMDB1, tmdb(`{"season":1,"episode":1,"episode_ids":[50001]},{"show":799,"season":1,"episode":1,"episode_ids":[60001]}`), ErrInvalid, "tmdb_tv[1] is not after the one before it"},
+		{"4: TMDB targets out of order", ex3TMDB1, tmdb(`{"season":1,"episode":1,"episode_ids":[50001]},{"season":0,"episode":5,"episode_ids":[50009]}`), ErrInvalid, "tmdb_tv[1] is not after the target before it"},
+		{"4: a repeated TMDB target", ex3TMDB1, tmdb(`{"season":1,"episode":1,"episode_ids":[50001]},{"season":1,"episode":1,"episode_ids":[50001]}`), ErrInvalid, "tmdb_tv[1] is not after the target before it"},
+		{"4: a show below the row's after a target on the row's", ex3TMDB1, tmdb(`{"season":1,"episode":1,"episode_ids":[50001]},{"show":799,"season":1,"episode":1,"episode_ids":[60001]}`), ErrInvalid, "tmdb_tv[1] is not after the target before it"},
 
 		{"5: a TMDB episode with two ids", ex3TMDB2, tmdb(`{"season":1,"episode":1,"episode_ids":[50009]}`), ErrInvalid, "episodes[1].tmdb_tv[0]: TMDB TV 800 S1E1 has the episode ids 50001 and 50009"},
 		{"5: a TMDB id on two episodes", ex3TMDB2, tmdb(`{"season":1,"episode":2,"episode_ids":[50001]}`), ErrInvalid, "episodes[1].tmdb_tv[0]: TMDB episode id 50001 names TMDB TV 800 S1E1 and TMDB TV 800 S1E2"},
@@ -120,9 +120,9 @@ func TestDecodeVersion3Refuses(t *testing.T) {
 		{"10: a target in neither form", ex3TVDB1, `"tvdb":[{"default":true}]`, ErrInvalid, "tvdb[0] needs season and episode"},
 		{"10: more records than episodes", ex3TVDB1, `"tvdb":[{"episode_ids":[9001,9002]}]`, ErrInvalid, "tvdb[0] has 2 TVDB episode ids for 1 episodes"},
 		{"10: a record id of 0", ex3TVDB1, `"tvdb":[{"episode_ids":[0]}]`, ErrInvalid, "tvdb[0].episode_ids[0]"},
-		{"10: targets out of aired order", ex3TVDB1, `"tvdb":[{"episode_ids":[9001]},{"season":0,"episode":5}]`, ErrInvalid, "tvdb[1] is not after the one before it"},
-		{"10: a repeated record-form target", ex3TVDB1, `"tvdb":[{"episode_ids":[9001]},{"episode_ids":[9001]}]`, ErrInvalid, "tvdb[1] is not after the one before it"},
-		{"10: a series below the row's after a target on the row's", ex3TVDB1, `"tvdb":[{"episode_ids":[9001]},{"series":499,"season":1,"episode":1}]`, ErrInvalid, "tvdb[1] is not after the one before it"},
+		{"10: targets out of aired order", ex3TVDB1, `"tvdb":[{"episode_ids":[9001]},{"season":0,"episode":5}]`, ErrInvalid, "tvdb[1] is not after the target before it"},
+		{"10: a repeated record-form target", ex3TVDB1, `"tvdb":[{"episode_ids":[9001]},{"episode_ids":[9001]}]`, ErrInvalid, "tvdb[1] is not after the target before it"},
+		{"10: a series below the row's after a target on the row's", ex3TVDB1, `"tvdb":[{"episode_ids":[9001]},{"series":499,"season":1,"episode":1}]`, ErrInvalid, "tvdb[1] is not after the target before it"},
 		{"10: a target naming the row's own series", ex3TVDB1, `"tvdb":[{"series":500,"episode_ids":[9001]}]`, ErrInvalid, "tvdb[0] names series 500, the row's tvdb_id"},
 
 		{"11: no table", table, ``, ErrNotDocument, "is missing"},
@@ -155,7 +155,7 @@ func TestDecodeVersion3Refuses(t *testing.T) {
 
 		{"13: seasons out of order", ex3DVDSeas, `"seasons":[{"season":2,"ids":[7003],"episodes":2},{"season":1,"ids":[7002,7005],"episodes":2}]`, ErrInvalid, "seasons[1]: season 1 is not after 2"},
 		{"13: season ids out of order", `"ids":[7002,7005]`, `"ids":[7005,7002]`, ErrInvalid, "ids"},
-		{"13: a season id twice in the document", `"ids":[7010]`, `"ids":[7001]`, ErrInvalid, "orders[2].seasons[0]: season 1's record 7001 is also in series 500"},
+		{"13: a season id twice in the document", `"ids":[7010]`, `"ids":[7001]`, ErrInvalid, "orders[2].seasons[0].ids[0]: season record 7001 is also in series 500"},
 		{"13: a count its runs do not place", `{"season":1,"ids":[7002,7005],"episodes":2}`, `{"season":1,"ids":[7002,7005],"episodes":3}`, ErrInvalid, "season 1 counts 3 episodes, its runs place 2"},
 		{"13: runs in a season seasons does not list", ex3DVDSeas, `"seasons":[{"season":1,"ids":[7002,7005],"episodes":2}]`, ErrInvalid, "its runs place episodes in season 2, which seasons does not list"},
 		{"13: a season with no placements and no ids", `{"season":1,"ids":[7004],"episodes":0}`, `{"season":1,"episodes":0}`, ErrInvalid, "season 1 has no placements and no ids"},
@@ -167,7 +167,7 @@ func TestDecodeVersion3Refuses(t *testing.T) {
 		{"13: a placement twice", `{"season":2,"episode":1,"episode_ids":[9003,9000]}`, `{"season":2,"episode":1,"episode_ids":[9003]},{"season":2,"episode":1,"episode_ids":[9003]}`, ErrInvalid, "episodes[2] is not after the run before it"},
 
 		{"14: a record twice in the official order", `"episode_ids":[9001,9002,9003]`, `"episode_ids":[9001,9002,9001]`, ErrInvalid, "orders[0]: episodes[1]: record 9001 sits twice in the official order"},
-		{"14: a record in two rows", ex3Row600, live600, ErrInvalid, "tvdb[1]: orders[0].episodes[0]: record 9001 is also in series 500"},
+		{"14: a record in two rows", ex3Row600, live600, ErrInvalid, "tvdb[1]: orders[0].episodes[0].episode_ids[0]: record 9001 is also in series 500"},
 
 		{"15: a record not in the official order", ex3TVDB1, `"tvdb":[{"episode_ids":[9101]}]`, ErrInvalid, "episodes[0].tvdb[0]: record 9101 is not in series 500's official order"},
 		{"15: records on a dead row", ex3Run200, `{"kind":"regular","start":1,"end":1,"tvdb":[{"episode_ids":[9001]}]}`, ErrInvalid, "anime[1]: episodes[0].tvdb[0]: names its records on series 600, which has no live row in tvdb"},
@@ -194,7 +194,12 @@ func TestDecodeVersion3Refuses(t *testing.T) {
 			ex3TwoObjects(`{"episode_ids":[9101,9103]},{"episode_ids":[9102,9103]}`), ErrInvalid,
 			"episodes[0].tvdb_order_only[1] names record 9103 for episode 2, as tvdb_order_only[0] does",
 		},
-		{"16: a series below the row's after an object on the row's", ex3Only, only(`{"episode_ids":[9101]},{"series":499,"episode_ids":[9102]}`), ErrInvalid, "tvdb_order_only[1] is not after the one before it"},
+		{
+			"16: a third order-only object naming the first one's record", ex3Regular1 + "," + ex3Regular2,
+			ex3TwoObjects(`{"episode_ids":[9101,9103]},{"episode_ids":[9102,9101]},{"episode_ids":[9103,9103]}`), ErrInvalid,
+			"episodes[0].tvdb_order_only[2] names record 9103 for episode 2, as tvdb_order_only[0] does",
+		},
+		{"16: a series below the row's after an object on the row's", ex3Only, only(`{"episode_ids":[9101]},{"series":499,"episode_ids":[9102]}`), ErrInvalid, "tvdb_order_only[1] is not after the object before it"},
 		{"16: an object naming the row's own series", ex3Only, only(`{"series":500,"episode_ids":[9101]}`), ErrInvalid, "tvdb_order_only[0] names series 500, the row's tvdb_id"},
 		{"16: more order-only records than episodes", ex3Only, only(`{"episode_ids":[9101,9102]}`), ErrInvalid, "tvdb_order_only[0] has 2 TVDB records for 1 episodes"},
 		{"16: an object with no records", ex3Only, only(`{}`), ErrInvalid, "tvdb_order_only[0] needs episode_ids"},
@@ -254,6 +259,34 @@ func TestDecodeVersion3Accepts(t *testing.T) {
 					if got := x.OrderOnly(Ref{AniDB: 100, Kind: Regular, Number: n}); !reflect.DeepEqual(got, want) {
 						t.Errorf("OrderOnly(regular %d) = %+v, want %+v", n, got, want)
 					}
+				}
+			},
+		},
+		{
+			name: "two order-only objects whose records reverse at a later episode",
+			old:  ex3Regular1 + "," + ex3Regular2, new: ex3TwoObjects(`{"episode_ids":[9101,9103]},{"episode_ids":[9102,9101]}`),
+			also: [2]string{ex3AltOrder, ex3AltMore},
+			check: func(t *testing.T, x *Index) {
+				for n, want := range map[int][]TVDBRecord{1: {{500, 9101}, {500, 9102}}, 2: {{500, 9101}, {500, 9103}}} {
+					if got := x.OrderOnly(Ref{AniDB: 100, Kind: Regular, Number: n}); !reflect.DeepEqual(got, want) {
+						t.Errorf("OrderOnly(regular %d) = %+v, want %+v", n, got, want)
+					}
+				}
+				oo := func(n, id int) Landing {
+					return Landing{AniDBEpisode: anidbEpisode(100, Regular, n, id), OrderOnly: true}
+				}
+				if got, want := x.AtTVDBEpisodeID(9101), []Landing{oo(1, 1001), oo(2, 1002)}; !reflect.DeepEqual(got, want) {
+					t.Errorf("AtTVDBEpisodeID(9101) = %+v, want %+v", got, want)
+				}
+			},
+		},
+		{
+			name: "a run stating tmdb_tv [] on a row with no tmdb_tv_id",
+			old:  ex3Run200, new: `{"kind":"regular","start":1,"end":1,"tvdb":[{"season":1,"episode":1}],"tmdb_tv":[]}`,
+			check: func(t *testing.T, x *Index) {
+				ep, _ := x.Episode(Ref{AniDB: 200, Kind: Regular, Number: 1})
+				if ep.TMDBTV == nil || ep.TMDBTV.State != Nowhere || ep.TMDBTV.Placements != nil {
+					t.Errorf("Episode(AniDB 200 regular 1).TMDBTV = %+v, want Nowhere", ep.TMDBTV)
 				}
 			},
 		},
@@ -359,6 +392,34 @@ func TestDecodeVersion3EmptyTable(t *testing.T) {
 	doc, err := Decode(strings.NewReader(body), DefaultLimits())
 	if err != nil || doc.TVDB == nil || len(doc.TVDB) != 0 {
 		t.Fatalf("Decode = %+v, %v; want a version 3 document with the table []", doc, err)
+	}
+	if got, err := Encode(doc); err != nil || !bytes.Equal(got, []byte(body)) {
+		t.Errorf("Encode = %s, %v; want %s", got, err, body)
+	}
+}
+
+// A record-form target that names its series and rests on a default
+// keeps both through Decode and Encode, and takes its slot from the table.
+func TestEncodeVersion3RecordFormMembers(t *testing.T) {
+	good := example3(t)
+	const row450 = `{"series":450,"orders":[{"type":"official","id":1,"name":"Aired Order","seasons":[{"season":1,"ids":[7450],"episodes":1}],"episodes":[{"season":1,"episode":1,"episode_ids":[9300]}]}]}`
+	body := good
+	for _, e := range [][2]string{
+		{ex3Run200, `{"kind":"regular","start":1,"end":1,"tvdb":[{"series":450,"episode_ids":[9300],"default":true}]}`},
+		{`"tvdb":[{"series":500`, `"tvdb":[` + row450 + `,{"series":500`},
+	} {
+		if strings.Count(body, e[0]) != 1 {
+			t.Fatalf("Setup: the example holds %q other than once", e[0])
+		}
+		body = strings.Replace(body, e[0], e[1], 1)
+	}
+	doc, err := Decode(strings.NewReader(body), DefaultLimits())
+	if err != nil {
+		t.Fatalf("Decode = %v", err)
+	}
+	want := Target{Series: 450, Season: 1, Episode: 1, EpisodeIDs: []int{9300}, Default: true}
+	if got := (*doc.Anime[1].Episodes[0].TVDB)[0]; !reflect.DeepEqual(got, want) {
+		t.Errorf("anime[1].episodes[0].tvdb[0] = %+v, want %+v", got, want)
 	}
 	if got, err := Encode(doc); err != nil || !bytes.Equal(got, []byte(body)) {
 		t.Errorf("Encode = %s, %v; want %s", got, err, body)
