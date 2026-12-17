@@ -121,10 +121,11 @@ func checkStatement(t *testing.T, where string, st *Statement) {
 	}
 }
 
-// checkEpisode fails t when ref's Episode is not closed: its statement in
-// its states with every placement on a series and its TVDB episode id 0 or
-// naming it, an id exactly when Listed, false for a ref naming no episode
-// and nothing beside false.
+// checkEpisode fails t when ref's Episode is not closed: each statement in
+// its states, every placement on a series or show with an episode id
+// naming it (or 0, on TVDB only), TMDB TV stated exactly on a version 3
+// index, an id exactly when Listed, false for a ref naming no episode and
+// nothing beside false.
 func checkEpisode(t *testing.T, x *Index, ref Ref) {
 	t.Helper()
 	ep, ok := x.Episode(ref)
@@ -132,8 +133,20 @@ func checkEpisode(t *testing.T, x *Index, ref Ref) {
 	switch {
 	case ok && (ref.Kind.order() < 0 || ref.Number < 1):
 		t.Errorf("%s: true for a reference naming no episode: %+v", where, ep)
-	case !ok && (ep.TVDB != nil || ep.TMDBMovies != nil || ep.Listing != ListingUnknown || ep.ID != 0):
+	case !ok && (ep.TVDB != nil || ep.TMDBTV != nil || ep.TMDBMovies != nil || ep.Listing != ListingUnknown || ep.ID != 0):
 		t.Errorf("%s: false with %+v", where, ep)
+	case ok && (ep.TMDBTV == nil) != (x.doc.Version == 2):
+		t.Errorf("%s: TMDB TV statement %+v on a version %d index", where, ep.TMDBTV, x.doc.Version)
+	}
+	if st := ep.TMDBTV; st != nil && ((st.State == Lands) != (len(st.Placements) > 0) || st.State != Lands && st.Placements != nil || st.State < Unstated || st.State > Lands) {
+		t.Errorf("%s: TMDB TV state %d with placements %v", where, st.State, st.Placements)
+	}
+	if ep.TMDBTV != nil {
+		for _, p := range ep.TMDBTV.Placements {
+			if got, ok := x.tmdbIDs[p.ID]; p.Show <= 0 || !ok || got != p.TMDBEpisode {
+				t.Errorf("%s: TMDB placement %+v, which the index places at %+v", where, p, got)
+			}
+		}
 	}
 	checkStatement(t, where+" TVDB", ep.TVDB)
 	if ep.TVDB != nil {

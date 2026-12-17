@@ -12,8 +12,8 @@ import (
 // FuzzDecode_canonical holds Decode to its contract on any input: alike
 // read whole or one byte at a time; no document with a refusal; every
 // Statement in a closed state and a reference naming no episode false;
-// AtTVDB, AtTVDBEpisodeID and AtTMDBMovie finding each run's first episode
-// where it lands; TVDBSeasons counting every entry episode on every series
+// AtTVDB, AtTVDBEpisodeID, AtTMDBTV, AtTMDBTVEpisodeID and AtTMDBMovie
+// finding each run's first episode where it lands; TVDBSeasons counting every entry episode on every series
 // as TVDBReading.On reads it; Routes and Movies agreeing with Episode's
 // answer for each episode; and a document Encode can express
 // re-encoding to a canonical form Decode accepts and reads back equal.
@@ -51,6 +51,16 @@ func FuzzDecode_canonical(f *testing.F) {
 	f.Add(bytes.Replace(b, []byte(`{"series":11,`), []byte(`{"series":10,`), 1))
 	f.Add(bytes.Replace(b, []byte(`"episode_ids":[7001,7002]`), []byte(`"episode_ids":[7001]`), 1))
 	f.Add(bytes.Replace(b, []byte(`"tvdb":[{"season":0,"episode":5}]`), []byte(`"tvdb":[{"season":0,"episode":5,"episode_ids":[7006]}]`), 1))
+	v3, err := os.ReadFile("testdata/example-v3.json")
+	if err != nil {
+		f.Fatal(err)
+	}
+	f.Add(v3)
+	f.Add(bytes.Replace(v3, []byte(`"tvdb":[{"episode_ids":[9003]}]`), []byte(`"tvdb":[{"season":1,"episode":3}]`), 1))
+	f.Add(bytes.Replace(v3, []byte(`"tvdb_order_only":[{"episode_ids":[9101]}],`), nil, 1))
+	f.Add(bytes.Replace(v3, []byte(`{"season":2,"episode":1,"episode_ids":[9003,9000]}`), []byte(`{"season":2,"episode":1,"episode_ids":[9000]},{"season":2,"episode":1,"episode_ids":[9003]}`), 1))
+	f.Add(bytes.Replace(v3, []byte(`"tmdb_tv_id":800,`), nil, 1))
+	f.Add([]byte(`{"version":3,"generated_at":"2026-12-07T08:00:00Z","sources":{},"attribution":{},"anime":[],"entries":[],"tvdb":[]}`))
 	f.Add([]byte(`{"version":3,"records":[]}`))
 	f.Add([]byte(`{"version":2,"generated_at":"","sources":{},"attribution":{},"anime":[],"entries":[]}`))
 	f.Add([]byte(`{"version":2}`))
@@ -132,6 +142,16 @@ func readAnime(t *testing.T, x *Index, doc *Document) {
 				checkEpisode(t, x, Ref{AniDB: a.AniDBID, Kind: r.Kind, Number: n})
 			}
 			first := func(l Landing) bool { return l.AniDB == a.AniDBID && l.Kind == r.Kind && l.Number == r.Start }
+			for _, tg := range r.tmdbTargets() {
+				if at := (TMDBEpisode{tg.on(a.TMDBTVID), tg.Season, tg.Episode}); !slices.ContainsFunc(x.AtTMDBTV(at), first) || !slices.ContainsFunc(x.AtTMDBTVEpisodeID(tg.EpisodeIDs[0]), first) {
+					t.Fatalf("AtTMDBTV(%+v) or its id %d misses AniDB %d %s %d", at, tg.EpisodeIDs[0], a.AniDBID, r.Kind, r.Start)
+				}
+			}
+			for _, o := range r.TVDBOrderOnly {
+				if !slices.ContainsFunc(x.AtTVDBEpisodeID(o.EpisodeIDs[0]), first) {
+					t.Fatalf("AtTVDBEpisodeID(%d) misses AniDB %d %s %d's order-only record", o.EpisodeIDs[0], a.AniDBID, r.Kind, r.Start)
+				}
+			}
 			if r.TVDB != nil {
 				for _, tg := range *r.TVDB {
 					if at := (TVDBEpisode{tg.on(a.TVDBID), tg.Season, tg.Episode}); !slices.ContainsFunc(x.AtTVDB(at), first) {
@@ -188,7 +208,7 @@ func seasonsOn(x *Index, e Entry) []SeriesSeasons {
 func expressible(doc *Document) bool {
 	for i := range doc.Anime {
 		a := &doc.Anime[i]
-		if a.Type == "" && a.TVDBID == 0 && a.MALIDs == nil && a.Last == (Last{}) && !a.EpisodesListed && a.Episodes == nil {
+		if a.Type == "" && a.TVDBID == 0 && a.TMDBTVID == 0 && a.MALIDs == nil && a.Last == (Last{}) && !a.EpisodesListed && a.Episodes == nil {
 			return false
 		}
 	}
