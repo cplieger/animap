@@ -296,17 +296,13 @@ type OrderRun struct {
 	EpisodeIDs []int `json:"episode_ids"`
 }
 
-// ExtendedBy reports whether next continues r, so the two must be written
-// as one run: the next number of r's kind, both listed by AniDB or
-// neither, TVDB statements of the same form whose targets keep their
-// series, season and Default flag, are each one episode on and hold TVDB
-// episode ids in both or neither, TVDB order-only records of the same
-// series, TMDB TV statements of the same form whose targets keep their
-// show and season and are each one episode on, and equal TMDBMovies.
-// Decode refuses a document holding such a pair; a producer merges it.
-// A version 3 record-form target is compared by the aired slot Decode
-// fills in its Season and Episode, so a producer that builds one from
-// its ids sets that slot first.
+// ExtendedBy reports whether next continues r, so Decode refuses the pair
+// and a producer writes it as one run: the next number of r's kind, AniDB
+// listing both or neither, TVDB targets alike one episode on (series,
+// season, Default, ids in both or neither), order-only objects on the same
+// series, TMDB TV targets alike one episode on (show, season), and equal
+// TMDBMovies. A version 3 record-form target is compared by the aired slot
+// Decode fills in Season and Episode, so a producer building one sets it.
 func (r *Run) ExtendedBy(next *Run) bool {
 	if r.Kind != next.Kind || r.End != next.Start-1 || (r.AniDBEpisodeIDs == nil) != (next.AniDBEpisodeIDs == nil) {
 		return false

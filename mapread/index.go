@@ -519,6 +519,9 @@ func (r *Routes) addSeries(seen map[int]bool, s int) {
 // film once for all its episodes.
 func (r *Routes) addFilms(a *Anime, p Part, films map[string]int) {
 	k, from, to := partRange(a, p)
+	if from > to {
+		return
+	}
 	o, runs, n := k.order(), a.Episodes, from
 	i := sort.Search(len(runs), func(i int) bool {
 		ro := runs[i].Kind.order()
@@ -908,7 +911,12 @@ func reachOf[T located](a *Anime, on, row int, list func(*Run) []T) (reach, bool
 		for _, t := range list(r) {
 			if resolved(t.own(), row) == on {
 				season, episode := t.key()
-				rc.widen(OrderSlot{season, episode}, OrderSlot{season, episode + r.End - r.Start}, !t.byDefault(), !found)
+				l := reach{first: OrderSlot{season, episode}, last: OrderSlot{season, episode + r.End - r.Start}, exact: !t.byDefault()}
+				if found {
+					rc.widen(l)
+				} else {
+					rc = l
+				}
 				found = true
 			}
 		}
@@ -916,16 +924,15 @@ func reachOf[T located](a *Anime, on, row int, list func(*Run) []T) (reach, bool
 	return rc, found
 }
 
-// widen makes rc reach from first to last, or only them for a first
-// landing, exact while every landing is.
-func (rc *reach) widen(first, last OrderSlot, exact, only bool) {
-	if only || slotBefore(first, rc.first) {
-		rc.first = first
+// widen makes rc reach l's landings too, exact while both are.
+func (rc *reach) widen(l reach) {
+	if slotBefore(l.first, rc.first) {
+		rc.first = l.first
 	}
-	if only || slotBefore(rc.last, last) {
-		rc.last = last
+	if slotBefore(rc.last, l.last) {
+		rc.last = l.last
 	}
-	rc.exact = rc.exact && exact
+	rc.exact = rc.exact && l.exact
 }
 
 func slotBefore(a, b OrderSlot) bool {

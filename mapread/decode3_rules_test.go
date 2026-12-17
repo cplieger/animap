@@ -68,7 +68,7 @@ func TestDecodeVersion3Refuses(t *testing.T) {
 	past := func(member string) string {
 		return ex3AfterR3 + `,{"kind":"regular","start":4,"end":4,"anidb_episode_ids":[1004],` + member + `}`
 	}
-	const live600 = `{"series":600,"orders":[{"type":"official","id":1,"name":"Aired Order","seasons":[{"season":1,"ids":[7600],"episodes":1}],"episodes":[{"season":1,"episode":1,"episode_ids":[9001]}]}]}`
+	const live600 = `{"series":600,"orders":[{"type":"official","id":1,"name":"Aired Order","seasons":[{"season":1,"ids":[7600],"episodes":2}],"episodes":[{"season":1,"episode":1,"episode_ids":[9600,9001]}]}]}`
 	for _, tc := range []struct {
 		name, old, new string
 		want           error
@@ -155,7 +155,7 @@ func TestDecodeVersion3Refuses(t *testing.T) {
 
 		{"13: seasons out of order", ex3DVDSeas, `"seasons":[{"season":2,"ids":[7003],"episodes":2},{"season":1,"ids":[7002,7005],"episodes":2}]`, ErrInvalid, "seasons[1]: season 1 is not after 2"},
 		{"13: season ids out of order", `"ids":[7002,7005]`, `"ids":[7005,7002]`, ErrInvalid, "ids"},
-		{"13: a season id twice in the document", `"ids":[7010]`, `"ids":[7001]`, ErrInvalid, "orders[2].seasons[0].ids[0]: season record 7001 is also in series 500"},
+		{"13: a season id twice in the document", `"ids":[7010]`, `"ids":[6999,7001]`, ErrInvalid, "orders[2].seasons[0].ids[1]: season 1's record 7001 is also in series 500"},
 		{"13: a count its runs do not place", `{"season":1,"ids":[7002,7005],"episodes":2}`, `{"season":1,"ids":[7002,7005],"episodes":3}`, ErrInvalid, "season 1 counts 3 episodes, its runs place 2"},
 		{"13: runs in a season seasons does not list", ex3DVDSeas, `"seasons":[{"season":1,"ids":[7002,7005],"episodes":2}]`, ErrInvalid, "its runs place episodes in season 2, which seasons does not list"},
 		{"13: a season with no placements and no ids", `{"season":1,"ids":[7004],"episodes":0}`, `{"season":1,"episodes":0}`, ErrInvalid, "season 1 has no placements and no ids"},
@@ -167,7 +167,7 @@ func TestDecodeVersion3Refuses(t *testing.T) {
 		{"13: a placement twice", `{"season":2,"episode":1,"episode_ids":[9003,9000]}`, `{"season":2,"episode":1,"episode_ids":[9003]},{"season":2,"episode":1,"episode_ids":[9003]}`, ErrInvalid, "episodes[2] is not after the run before it"},
 
 		{"14: a record twice in the official order", `"episode_ids":[9001,9002,9003]`, `"episode_ids":[9001,9002,9001]`, ErrInvalid, "orders[0]: episodes[1]: record 9001 sits twice in the official order"},
-		{"14: a record in two rows", ex3Row600, live600, ErrInvalid, "tvdb[1]: orders[0].episodes[0].episode_ids[0]: record 9001 is also in series 500"},
+		{"14: a record in two rows", ex3Row600, live600, ErrInvalid, "tvdb[1]: orders[0].episodes[0].episode_ids[1]: record 9001 is also in series 500"},
 
 		{"15: a record not in the official order", ex3TVDB1, `"tvdb":[{"episode_ids":[9101]}]`, ErrInvalid, "episodes[0].tvdb[0]: record 9101 is not in series 500's official order"},
 		{"15: records on a dead row", ex3Run200, `{"kind":"regular","start":1,"end":1,"tvdb":[{"episode_ids":[9001]}]}`, ErrInvalid, "anime[1]: episodes[0].tvdb[0]: names its records on series 600, which has no live row in tvdb"},
@@ -198,6 +198,11 @@ func TestDecodeVersion3Refuses(t *testing.T) {
 			"16: a third order-only object naming the first one's record", ex3Regular1 + "," + ex3Regular2,
 			ex3TwoObjects(`{"episode_ids":[9101,9103]},{"episode_ids":[9102,9101]},{"episode_ids":[9103,9103]}`), ErrInvalid,
 			"episodes[0].tvdb_order_only[2] names record 9103 for episode 2, as tvdb_order_only[0] does",
+		},
+		{
+			"16: a third order-only object naming the second one's record", ex3Regular1 + "," + ex3Regular2,
+			ex3TwoObjects(`{"episode_ids":[9101,9103]},{"episode_ids":[9102,9104]},{"episode_ids":[9105,9104]}`), ErrInvalid,
+			"episodes[0].tvdb_order_only[2] names record 9104 for episode 2, as tvdb_order_only[1] does",
 		},
 		{"16: a series below the row's after an object on the row's", ex3Only, only(`{"episode_ids":[9101]},{"series":499,"episode_ids":[9102]}`), ErrInvalid, "tvdb_order_only[1] is not after the object before it"},
 		{"16: an object naming the row's own series", ex3Only, only(`{"series":500,"episode_ids":[9101]}`), ErrInvalid, "tvdb_order_only[0] names series 500, the row's tvdb_id"},

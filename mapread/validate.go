@@ -153,7 +153,7 @@ func validateRun(a *Anime, i int) error {
 		return err
 	}
 	if i > 0 {
-		if err := runAfter(&a.Episodes[i-1], r); err != nil {
+		if err := r.follows(&a.Episodes[i-1]); err != nil {
 			return err
 		}
 	}
@@ -183,9 +183,9 @@ func saysNothing(a *Anime, r *Run) bool {
 	return r.AniDBEpisodeIDs == nil && r.TMDBMovies == nil && noTVDB && noTMDBTV(r)
 }
 
-// runAfter holds run r after p, the run before it: later in kind and
+// follows holds run r after p, the run before it: later in kind and
 // number order, with no overlap, and not continuing it.
-func runAfter(p, r *Run) error {
+func (r *Run) follows(p *Run) error {
 	if pk, k := p.Kind.order(), r.Kind.order(); pk > k || pk == k && r.Start <= p.End {
 		return fmt.Errorf("is not after %s %d-%d", p.Kind, p.Start, p.End)
 	}

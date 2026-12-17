@@ -55,7 +55,7 @@ func (ids tableIDs) addOrder(tr *tableRow, j int) error {
 	for k, c := range o.Seasons {
 		for m, id := range c.IDs {
 			if had, ok := ids.seasons[id]; ok {
-				return fmt.Errorf("seasons[%d].ids[%d]: season record %d is also in series %d", k, m, id, had)
+				return fmt.Errorf("seasons[%d].ids[%d]: season %d's record %d is also in series %d", k, m, c.Season, id, had)
 			}
 			ids.seasons[id] = series
 		}
@@ -66,17 +66,17 @@ func (ids tableIDs) addOrder(tr *tableRow, j int) error {
 				return fmt.Errorf("episodes[%d].episode_ids[%d]: record %d is also in series %d", n, k, id, had)
 			}
 			ids.records[id] = series
-			tr.add(j, id, orderSlot{r.Season, r.Episode + k})
+			tr.add(j == 0, id, orderSlot{r.Season, r.Episode + k})
 		}
 	}
 	return nil
 }
 
-// add records that order j places record id at slot at: on the
+// add records that an order places record id at slot at: on the
 // official order, the record's slot and the slot's count; on another,
 // only that the order places it.
-func (tr *tableRow) add(j, id int, at orderSlot) {
-	if j == 0 {
+func (tr *tableRow) add(official bool, id int, at orderSlot) {
+	if official {
 		tr.aired[id] = at
 		tr.held[at]++
 		return

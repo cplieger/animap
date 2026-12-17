@@ -496,6 +496,7 @@ func TestRoutesFilms(t *testing.T) {
 		{"a partial entry", []Part{regulars(1, 3, 4)}, Routes{TVDB: []int{10}, Films: []FilmRoute{film([]int{7}, regs(1, 3)...)}, NoFilm: 1}},
 		{"an episode with no film first", []Part{regulars(1, 4, 5)}, Routes{TVDB: []int{10}, Films: []FilmRoute{f56(5)}, NoFilm: 1}},
 		{"no film", []Part{regulars(1, 4, 4)}, Routes{TVDB: []int{10}, NoFilm: 1}},
+		{"an empty range a caller built inside a film run", []Part{regulars(1, 2, 1)}, Routes{TVDB: []int{10}}},
 		{"a whole film", []Part{{AniDBID: 2, Kind: Regular}}, Routes{Films: []FilmRoute{f58}}},
 		{"films sharing an id stay two works", []Part{regulars(1, 1, 1), {AniDBID: 2, Kind: Regular}}, Routes{TVDB: []int{10}, Films: []FilmRoute{f56(1), f58}}},
 		{"a combined entry episode of a film and an uncovered episode", []Part{combined(3)}, Routes{Films: []FilmRoute{film([]int{11}, regs(3, 1)...)}, NoFilm: 1}},

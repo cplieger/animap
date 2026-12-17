@@ -202,7 +202,7 @@ func checkSeriesRow(s *SeriesOrders) error {
 
 // checkRowForm holds a row to one of its two forms: live (orders, no
 // dead, no merged_into) or dead (dead, no orders, no orders_incomplete,
-// a merged_into other than its own series).
+// and a merged_into, when present, other than its own series).
 func checkRowForm(s *SeriesOrders) error {
 	switch {
 	case s.Series == 0:
@@ -319,7 +319,7 @@ func checkOrderRuns(runs []OrderRun) error {
 		if j > 0 {
 			prev = &runs[j-1]
 		}
-		if err := held.checkRun(prev, &runs[j]); err != nil {
+		if err := runs[j].follows(prev, held); err != nil {
 			return fmt.Errorf("episodes[%d] %w", j, err)
 		}
 	}
@@ -333,10 +333,10 @@ type heldSlots map[orderSlot]int
 // records.
 func (h heldSlots) shared(r *OrderRun, i int) bool { return h[orderSlot{r.Season, r.Episode + i}] > 1 }
 
-// checkRun holds run r, after prev or first when prev is nil, to the
-// canonical form: a run of several records covers no slot that holds
-// several, and r sorts after prev and does not continue it.
-func (h heldSlots) checkRun(prev, r *OrderRun) error {
+// follows holds run r, after prev or first when prev is nil, to the
+// canonical form under held h: a run of several records covers no slot
+// that holds several, and r sorts after prev and does not continue it.
+func (r *OrderRun) follows(prev *OrderRun, h heldSlots) error {
 	if len(r.EpisodeIDs) > 1 {
 		for i := range r.EpisodeIDs {
 			if h.shared(r, i) {
