@@ -34,7 +34,7 @@ func newOrderTable(rows []SeriesOrders) (*orderTable, error) {
 		}
 		tr := &tableRow{row: s, aired: map[int]orderSlot{}, held: map[orderSlot]int{}, others: map[int]bool{}}
 		for j := range s.Orders {
-			if err := ids.addOrder(tr, i, j); err != nil {
+			if err := ids.addOrder(tr, orderPlace{row: i, order: j}); err != nil {
 				return nil, invalid(keyTVDB, i, "orders[%d].%v", j, err)
 			}
 		}
@@ -50,20 +50,26 @@ type tableIDs struct {
 	records map[int]int
 }
 
-// seasonPlace is tvdb[row].orders[order].seasons[season].
-type seasonPlace struct{ row, order, season int }
+// orderPlace is tvdb[row].orders[order].
+type orderPlace struct{ row, order int }
 
-// addOrder adds order j of tr's row, tvdb[row], to ids and tr: its season
-// records, each once in the document, and its episode records, each in
-// one row only, the official order's at their slots.
-func (ids tableIDs) addOrder(tr *tableRow, row, j int) error {
-	series, o := tr.row.Series, &tr.row.Orders[j]
+// seasonPlace is tvdb[row].orders[order].seasons[season].
+type seasonPlace struct {
+	orderPlace
+	season int
+}
+
+// addOrder adds order at.order of tr's row, tvdb[at.row], to ids and tr:
+// its season records, each once in the document, and its episode records,
+// each in one row only, the official order's at their slots.
+func (ids tableIDs) addOrder(tr *tableRow, at orderPlace) error {
+	series, o := tr.row.Series, &tr.row.Orders[at.order]
 	for k, c := range o.Seasons {
 		for m, id := range c.IDs {
 			if had, ok := ids.seasons[id]; ok {
 				return fmt.Errorf("seasons[%d].ids[%d]: season %d's record %d is also at tvdb[%d].orders[%d].seasons[%d]", k, m, c.Season, id, had.row, had.order, had.season)
 			}
-			ids.seasons[id] = seasonPlace{row, j, k}
+			ids.seasons[id] = seasonPlace{at, k}
 		}
 	}
 	for n, r := range o.Episodes {
@@ -72,7 +78,7 @@ func (ids tableIDs) addOrder(tr *tableRow, row, j int) error {
 				return fmt.Errorf("episodes[%d].episode_ids[%d]: record %d is also in series %d", n, k, id, had)
 			}
 			ids.records[id] = series
-			tr.add(j == 0, id, orderSlot{r.Season, r.Episode + k})
+			tr.add(at.order == 0, id, orderSlot{r.Season, r.Episode + k})
 		}
 	}
 	return nil
@@ -151,7 +157,7 @@ func (t *orderTable) orderOnly(a *Anime) error {
 	for i := range a.Episodes {
 		r := &a.Episodes[i]
 		for j, o := range r.TVDBOrderOnly {
-			series := resolved(o.Series, a.TVDBID)
+			series := o.on(a.TVDBID)
 			at := fmt.Sprintf("episodes[%d].tvdb_order_only[%d]", i, j)
 			row := t.live(series)
 			if row == nil {
@@ -180,7 +186,7 @@ func checkNamedSeries(doc *Document) error {
 				names[tg.on(a.TVDBID)] = true
 			}
 			for _, o := range r.TVDBOrderOnly {
-				names[resolved(o.Series, a.TVDBID)] = true
+				names[o.on(a.TVDBID)] = true
 			}
 		}
 	}
@@ -207,25 +213,24 @@ type episodeKey interface {
 
 // bijection holds a document to one id per episode and one episode per
 // id, so a lookup by id finds one episode; several AniDB episodes may name
-// the same pair. A refusal names the run member and the service of the ids.
+// the same pair. A refusal names the run list from names.
 type bijection[E episodeKey] struct {
 	byEpisode map[E]int
 	byID      map[int]E
-	member    string
-	service   string
+	names     *refNames
 }
 
-func newBijection[E episodeKey](member, service string) bijection[E] {
-	return bijection[E]{map[E]int{}, map[int]E{}, member, service}
+func newBijection[E episodeKey](names *refNames) bijection[E] {
+	return bijection[E]{byEpisode: map[E]int{}, byID: map[int]E{}, names: names}
 }
 
 func (m bijection[E]) add(ids iter.Seq[givenID[E]]) error {
 	for g := range ids {
 		if had, ok := m.byEpisode[g.ep]; ok && had != g.id {
-			return fmt.Errorf("episodes[%d].%s[%d]: %s has the episode ids %d and %d", g.i, m.member, g.j, g.ep.label(), had, g.id)
+			return fmt.Errorf("episodes[%d].%s[%d]: %s has the episode ids %d and %d", g.i, m.names.member, g.j, g.ep.label(), had, g.id)
 		}
 		if had, ok := m.byID[g.id]; ok && had != g.ep {
-			return fmt.Errorf("episodes[%d].%s[%d]: %s episode id %d names %s and %s", g.i, m.member, g.j, m.service, g.id, had.label(), g.ep.label())
+			return fmt.Errorf("episodes[%d].%s[%d]: %s episode id %d names %s and %s", g.i, m.names.member, g.j, m.names.service, g.id, had.label(), g.ep.label())
 		}
 		m.byEpisode[g.ep], m.byID[g.id] = g.id, g.ep
 	}

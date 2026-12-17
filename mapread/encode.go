@@ -12,8 +12,8 @@ import (
 // and on version 3 each target with EpisodeIDs in record form. It does not
 // validate; Decode does.
 // A document Decode read may hold an anime row or an ids object filled only
-// by members this package does not know, which Encode writes empty and
-// Decode then refuses.
+// by members this package does not know: Encode writes the row as its
+// anidb_id alone and the ids object empty, and Decode refuses both.
 func Encode(doc *Document) ([]byte, error) {
 	return marshal(doc, doc.Version, jsontext.EscapeForHTML(false))
 }

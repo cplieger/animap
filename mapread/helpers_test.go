@@ -123,9 +123,10 @@ func checkStatement(t *testing.T, where string, st *Statement) {
 
 // checkEpisode fails t when ref's Episode is not closed: each statement in
 // its states, every placement on a series or show with an episode id
-// naming it (or 0, on TVDB only), TMDB TV stated exactly on a version 3
-// index, an id exactly when Listed, false for a ref naming no episode and
-// nothing beside false.
+// naming it (or 0, on TVDB only), a TMDB TV statement (Unstated too) on
+// each true answer of a version 3 index and none on version 2, a positive
+// id when Listed and 0 otherwise, false for a kind not one of the six or a
+// number below 1, and nothing beside false.
 func checkEpisode(t *testing.T, x *Index, ref Ref) {
 	t.Helper()
 	ep, ok := x.Episode(ref)
@@ -159,7 +160,7 @@ func checkEpisode(t *testing.T, x *Index, ref Ref) {
 			}
 		}
 	}
-	if (ep.Listing == Listed) != (ep.ID > 0) || ep.Listing < ListingUnknown || ep.Listing > NotListed {
+	if (ep.Listing == Listed && ep.ID <= 0) || (ep.Listing != Listed && ep.ID != 0) || ep.Listing < ListingUnknown || ep.Listing > NotListed {
 		t.Errorf("%s: listing %d with id %d", where, ep.Listing, ep.ID)
 	}
 }

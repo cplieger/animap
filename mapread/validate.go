@@ -22,7 +22,7 @@ func validate(doc *Document, lim Limits) error {
 		}
 	}
 	byID := make(map[int]*Anime, len(doc.Anime))
-	tvdb, tmdb := newBijection[TVDBEpisode](keyTVDB, "TVDB"), newBijection[TMDBEpisode]("tmdb_tv", "TMDB")
+	tvdb, tmdb := newBijection[TVDBEpisode](&tvdbRefs), newBijection[TMDBEpisode](&tmdbRefs)
 	movies := 0
 	for i := range doc.Anime {
 		a := &doc.Anime[i]
@@ -160,13 +160,13 @@ func validateRun(a *Anime, i int) error {
 	if r.TVDB != nil && len(*r.TVDB) == 0 && a.TVDBID == 0 {
 		return errors.New("states tvdb [] on a row with no tvdb_id")
 	}
-	if err := checkRefs(tvdbRefs, a.TVDBID, r.targets()); err != nil {
+	if err := checkRefs(&tvdbRefs, a.TVDBID, r.targets()); err != nil {
 		return err
 	}
-	if err := checkRefs(tmdbRefs, a.TMDBTVID, r.tmdbTargets()); err != nil {
+	if err := checkRefs(&tmdbRefs, a.TMDBTVID, r.tmdbTargets()); err != nil {
 		return err
 	}
-	if err := checkRefs(orderOnlyRefs, a.TVDBID, r.TVDBOrderOnly); err != nil {
+	if err := checkRefs(&orderOnlyRefs, a.TVDBID, r.TVDBOrderOnly); err != nil {
 		return err
 	}
 	if saysNothing(a, r) {
@@ -195,10 +195,12 @@ func (r *Run) follows(p *Run) error {
 	return nil
 }
 
-// rowRef is an element of a run list that names a series or show of its
-// row's service, Series or Show, and sorts after it by key.
+// rowRef is an element of a run list: own is the series or show it names,
+// 0 for none; on(row) is the one it is on, own or else row, the row's id;
+// and key orders the elements on one series or show.
 type rowRef interface {
 	own() int
+	on(row int) int
 	key() (int, int)
 }
 
@@ -210,42 +212,51 @@ func (o OrderOnly) own() int                    { return o.Series }
 func (o OrderOnly) key() (first, second int)    { return o.EpisodeIDs[0], 0 }
 
 // refNames names one run list in a refusal: its member, what an element
-// names, the row's id of that, and what an element is.
-type refNames struct{ member, noun, rowID, item string }
+// names, the row's id of that, what an element is, and the service of its
+// episode ids.
+type refNames struct{ member, noun, rowID, item, service string }
 
 var (
-	tvdbRefs      = refNames{keyTVDB, keySeries, keyTVDBID, "target"}
-	tmdbRefs      = refNames{"tmdb_tv", "show", "tmdb_tv_id", "target"}
-	orderOnlyRefs = refNames{"tvdb_order_only", keySeries, keyTVDBID, "object"}
+	tvdbRefs      = refNames{member: keyTVDB, noun: keySeries, rowID: keyTVDBID, item: "target", service: "TVDB"}
+	tmdbRefs      = refNames{member: "tmdb_tv", noun: "show", rowID: "tmdb_tv_id", item: "target", service: "TMDB"}
+	orderOnlyRefs = refNames{member: "tvdb_order_only", noun: keySeries, rowID: keyTVDBID, item: "object", service: "TVDB"}
 )
 
 // checkRefs holds one run list to its row, whose id of that service is
 // row: an element names an id other than row, names one when row is 0, and
 // the elements ascend strictly by resolved id, then key, the order v2
 // writes targets in.
-func checkRefs[T rowRef](n refNames, row int, list []T) error {
+func checkRefs[T rowRef](n *refNames, row int, list []T) error {
 	for j, t := range list {
 		switch {
 		case t.own() == 0 && row == 0:
 			return fmt.Errorf("%s[%d] names no %s on a row with no %s", n.member, j, n.noun, n.rowID)
 		case t.own() > 0 && t.own() == row:
 			return fmt.Errorf("%s[%d] names %s %d, the row's %s", n.member, j, n.noun, t.own(), n.rowID)
-		case j > 0 && compareRefs(list[j-1], t, row) >= 0:
+		case j > 0 && !orderOf(list[j-1], row).before(orderOf(t, row)):
 			return fmt.Errorf("%s[%d] is not after the %s before it", n.member, j, n.item)
 		}
 	}
 	return nil
 }
 
-func compareRefs[T rowRef](a, b T, row int) int {
-	a1, a2 := a.key()
-	b1, b2 := b.key()
-	return cmp.Or(cmp.Compare(resolved(a.own(), row), resolved(b.own(), row)), cmp.Compare(a1, b1), cmp.Compare(a2, b2))
+// refOrder is where an element of a run list sorts: by the id it is on,
+// then by its key.
+type refOrder struct{ on, first, second int }
+
+func orderOf[T rowRef](t T, row int) refOrder {
+	first, second := t.key()
+	return refOrder{on: t.on(row), first: first, second: second}
+}
+
+func (o refOrder) before(next refOrder) bool {
+	return cmp.Or(cmp.Compare(o.on, next.on), cmp.Compare(o.first, next.first), cmp.Compare(o.second, next.second)) < 0
 }
 
 // runRange holds r's ids and end to its row: ids only with AniDB's list,
 // and an end past last only on regular episodes AniDB lists past the
-// count, which state nothing on TVDB, TMDB TV or TMDB movies.
+// count, which state nothing on TVDB, TMDB TV or TMDB movies and name no
+// order-only record.
 func runRange(a *Anime, r *Run) error {
 	listed := r.AniDBEpisodeIDs != nil
 	pastCount := r.Kind == Regular && listed && r.TVDB == nil && r.TMDBMovies == nil && r.TMDBTV == nil && r.TVDBOrderOnly == nil

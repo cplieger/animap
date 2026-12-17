@@ -71,10 +71,14 @@ func decodeEdit(t *testing.T, good string, edits ...[2]string) (*Document, error
 
 // Each edit of the version 3 example breaks one rule of design part 2.5,
 // named by its number, and Decode refuses it with the class and the words
-// that name the rule.
+// that name the rule. A "precedence" case breaks two rules and pins which
+// refusal comes first.
 func TestDecodeVersion3Refuses(t *testing.T) {
 	good := example3(t)
 	table := good[strings.LastIndex(good, `,"tvdb":[`) : len(good)-1]
+	official500 := table[strings.Index(table, `{"type":"official"`):strings.Index(table, `,{"type":"dvd"`)]
+	dvd500 := table[strings.Index(table, `{"type":"dvd"`):strings.Index(table, `,{"type":"alternate"`)]
+	row500 := strings.TrimSuffix(strings.TrimPrefix(table, `,"tvdb":[`), `,`+ex3Row600+`]`)
 	tmdb := func(ts string) string { return `"tmdb_tv":[` + ts + `]` }
 	only := func(objs string) string { return `"tvdb_order_only":[` + objs + `]` }
 	past := func(member string) string {
@@ -86,18 +90,21 @@ func TestDecodeVersion3Refuses(t *testing.T) {
 		want           error
 		says           string
 	}{
-		{"version 1", `"version":3`, `"version":1`, ErrVersion, "document is version 1"},
-		{"version 4", `"version":3`, `"version":4`, ErrVersion, "document is version 4"},
-		{"version 2 with the version 3 members", `"version":3`, `"version":2`, ErrInvalid, "tmdb_tv_id"},
+		{"precedence: version 1, the version before the version 3 members", `"version":3`, `"version":1`, ErrVersion, "document is version 1"},
+		{"precedence: version 4, the version before the version 3 members", `"version":3`, `"version":4`, ErrVersion, "document is version 4"},
+		{"precedence: version 2 with the version 3 members, a member before a record-form target", `"version":3`, `"version":2`, ErrInvalid, "anime[0]: tmdb_tv_id is a version 3 member, which a version 2 document may not carry"},
 
-		{"1: tmdb_tv_id 0", `"tmdb_tv_id":800`, `"tmdb_tv_id":0`, ErrInvalid, "tmdb_tv_id"},
-		{"1: show 0", ex3TMDB1, tmdb(`{"show":0,"season":1,"episode":1,"episode_ids":[50001]}`), ErrInvalid, "tmdb_tv[0].show"},
+		{"1: tmdb_tv_id 0", `"tvdb_id":600,`, `"tvdb_id":600,"tmdb_tv_id":0,`, ErrInvalid, "anime[1]: tmdb_tv_id is 0, below 1"},
+		{"1: show 0", ex3TMDB1, tmdb(`{"show":0,"season":1,"episode":1,"episode_ids":[50001]}`), ErrInvalid, "tmdb_tv[0].show is 0, below 1"},
 		{"1: a show the row's own", ex3TMDB1, tmdb(`{"show":800,"season":1,"episode":1,"episode_ids":[50001]}`), ErrInvalid, "tmdb_tv[0] names show 800, the row's tmdb_tv_id"},
 		{"1: no show on a row with no tmdb_tv_id", `"tmdb_tv_id":800,`, ``, ErrInvalid, "tmdb_tv[0] names no show on a row with no tmdb_tv_id"},
 
-		{"2: a TMDB season below 0", ex3TMDB1, tmdb(`{"season":-1,"episode":1,"episode_ids":[50001]}`), ErrInvalid, "tmdb_tv[0].season"},
+		{"2 precedence: a TMDB season below 0, below 0 before no season", ex3TMDB1, tmdb(`{"season":-1,"episode":1,"episode_ids":[50001]}`), ErrInvalid, "tmdb_tv[0].season is -1, below 0"},
 		{"2: a TMDB season above the largest number", ex3TMDB1, tmdb(`{"season":1048577,"episode":1,"episode_ids":[50001]}`), ErrInvalid, "tmdb_tv[0].season is 1048577, above 1048576"},
-		{"2: TMDB episode 0", ex3TMDB1, tmdb(`{"season":1,"episode":0,"episode_ids":[50001]}`), ErrInvalid, "tmdb_tv[0].episode"},
+		{"2 precedence: TMDB episode 0, below 1 before no episode", ex3TMDB1, tmdb(`{"season":1,"episode":0,"episode_ids":[50001]}`), ErrInvalid, "tmdb_tv[0].episode is 0, below 1"},
+		{"2: a TMDB episode below 1", ex3TMDB1, tmdb(`{"season":1,"episode":-1,"episode_ids":[50001]}`), ErrInvalid, "tmdb_tv[0].episode is -1, below 1"},
+		{"2: a TMDB target with no season", ex3TMDB1, tmdb(`{"episode":1,"episode_ids":[50001]}`), ErrInvalid, "tmdb_tv[0] needs season, episode and episode_ids"},
+		{"2: a TMDB target with no episode", ex3TMDB1, tmdb(`{"season":1,"episode_ids":[50001]}`), ErrInvalid, "tmdb_tv[0] needs season, episode and episode_ids"},
 		{
 			"2: a TMDB target ending above the largest number",
 			`"last":{"regular":1},"episodes":[` + ex3Run200 + `]`,
@@ -105,9 +112,9 @@ func TestDecodeVersion3Refuses(t *testing.T) {
 			ErrInvalid, "tmdb_tv[0] lands episode 2 on target episode 1048577, above 1048576",
 		},
 
-		{"3: more TMDB ids than episodes", ex3TMDB1, tmdb(`{"season":1,"episode":1,"episode_ids":[50001,50009]}`), ErrInvalid, "tmdb_tv[0] has 2 TMDB episode ids for 1 episodes"},
-		{"3: a TMDB id of 0", ex3TMDB1, tmdb(`{"season":1,"episode":1,"episode_ids":[0]}`), ErrInvalid, "tmdb_tv[0].episode_ids[0]"},
-		{"3: a TMDB target with no ids", ex3TMDB1, tmdb(`{"season":1,"episode":1}`), ErrInvalid, "tmdb_tv[0] needs season, episode and episode_ids"},
+		{"3: more TMDB ids than episodes", ex3TMDB1, tmdb(`{"season":1,"episode":1,"episode_ids":[50001,50002]}`), ErrInvalid, "tmdb_tv[0] has 2 TMDB episode ids for 1 episodes"},
+		{"3: a TMDB id of 0", ex3TMDB1, tmdb(`{"season":1,"episode":1,"episode_ids":[0]}`), ErrInvalid, "tmdb_tv[0].episode_ids[0] is 0, below 1"},
+		{"3 precedence: a TMDB target with no ids, no ids before 0 ids for 1 episode", ex3TMDB1, tmdb(`{"season":1,"episode":1}`), ErrInvalid, "tmdb_tv[0] needs season, episode and episode_ids"},
 
 		{"4: TMDB targets out of order", ex3TMDB1, tmdb(`{"season":1,"episode":1,"episode_ids":[50001]},{"season":0,"episode":5,"episode_ids":[50009]}`), ErrInvalid, "tmdb_tv[1] is not after the target before it"},
 		{"4: a repeated TMDB target", ex3TMDB1, tmdb(`{"season":1,"episode":1,"episode_ids":[50001]},{"season":1,"episode":1,"episode_ids":[50001]}`), ErrInvalid, "tmdb_tv[1] is not after the target before it"},
@@ -131,54 +138,67 @@ func TestDecodeVersion3Refuses(t *testing.T) {
 		{"10: a record-form target with an episode", ex3TVDB1, `"tvdb":[{"episode":1,"episode_ids":[9001]}]`, ErrInvalid, "neither the record nor the slot form"},
 		{"10: a target in neither form", ex3TVDB1, `"tvdb":[{"default":true}]`, ErrInvalid, "tvdb[0] needs season and episode"},
 		{"10: more records than episodes", ex3TVDB1, `"tvdb":[{"episode_ids":[9001,9002]}]`, ErrInvalid, "tvdb[0] has 2 TVDB episode ids for 1 episodes"},
-		{"10: a record id of 0", ex3TVDB1, `"tvdb":[{"episode_ids":[0]}]`, ErrInvalid, "tvdb[0].episode_ids[0]"},
+		{"10 precedence: a record id of 0, below 1 before not in the official order", ex3TVDB1, `"tvdb":[{"episode_ids":[0]}]`, ErrInvalid, "tvdb[0].episode_ids[0] is 0, below 1"},
 		{"10: targets out of aired order", ex3TVDB1, `"tvdb":[{"episode_ids":[9001]},{"season":0,"episode":5}]`, ErrInvalid, "tvdb[1] is not after the target before it"},
 		{"10: a repeated record-form target", ex3TVDB1, `"tvdb":[{"episode_ids":[9001]},{"episode_ids":[9001]}]`, ErrInvalid, "tvdb[1] is not after the target before it"},
 		{"10: a series below the row's after a target on the row's", ex3TVDB1, `"tvdb":[{"episode_ids":[9001]},{"series":499,"season":1,"episode":1}]`, ErrInvalid, "tvdb[1] is not after the target before it"},
 		{"10: a target naming the row's own series", ex3TVDB1, `"tvdb":[{"series":500,"episode_ids":[9001]}]`, ErrInvalid, "tvdb[0] names series 500, the row's tvdb_id"},
+		{
+			"10: a slot-form target ending above the largest number",
+			`"last":{"regular":1},"episodes":[` + ex3Run200 + `]`,
+			`"last":{"regular":2},"episodes":[{"kind":"regular","start":1,"end":2,"tvdb":[{"season":1,"episode":1048576}]}]`,
+			ErrInvalid, "tvdb[0] lands episode 2 on target episode 1048577, above 1048576",
+		},
 
-		{"11: no table", table, ``, ErrNotDocument, "is missing"},
+		{"11 precedence: no table, a missing member before records on no row", table, ``, ErrNotDocument, "a member of [generated_at sources attribution anime entries tvdb] is missing"},
+		{"11: no table on a document with no records", good, good[:strings.Index(good, `"anime":[`)] + `"anime":[],"entries":[]}`, ErrNotDocument, "a member of [generated_at sources attribution anime entries tvdb] is missing"},
 		{"11: a null table", table, `,"tvdb":null`, ErrNotDocument, "tvdb is null"},
-		{"11: rows out of order", ex3Row600, ex3Row600 + `,{"series":550,"dead":true}`, ErrInvalid, "tvdb[2]: series 550 is not after 600"},
+		{"11: rows out of order", table, `,"tvdb":[` + ex3Row600 + `,` + row500 + `]`, ErrInvalid, "tvdb[1]: series 500 is not after 600"},
 		{"11: a repeated row", ex3Row600, ex3Row600 + `,{"series":600,"dead":true}`, ErrInvalid, "tvdb[2]: series 600 is not after 600"},
 		{"11: a row nothing names", ex3Row600, ex3Row600 + `,{"series":700,"dead":true}`, ErrInvalid, "tvdb[2]: series 700 is named by no anime row, target or order-only record"},
-		{"11: a row with no series", ex3Row600, `{"dead":true}`, ErrInvalid, "series is missing"},
-		{"11: a dead row with orders", ex3Row600, `{"series":600,"dead":true,"orders":[` + ex3Regional + `]}`, ErrInvalid, "a dead row has orders or orders_incomplete"},
+		{"11: a dead row with orders", ex3Row600, `{"series":600,"dead":true,"orders":[{"type":"regional","id":5,"name":"Regional Order","seasons":[{"season":1,"ids":[7604],"episodes":0}]}]}`, ErrInvalid, "tvdb[1]: a dead row has orders or orders_incomplete"},
 		{"11: a dead row with orders_incomplete", ex3Row600, `{"series":600,"dead":true,"orders_incomplete":true}`, ErrInvalid, "a dead row has orders or orders_incomplete"},
 		{"11: merged_into the row's own series", ex3Row600, `{"series":600,"dead":true,"merged_into":600}`, ErrInvalid, "merged_into is the row's own series 600"},
-		{"11: merged_into 0", ex3Row600, `{"series":600,"dead":true,"merged_into":0}`, ErrInvalid, "merged_into"},
+		{"11: merged_into 0", ex3Row600, `{"series":600,"dead":true,"merged_into":0}`, ErrInvalid, "tvdb[1]: merged_into is 0, below 1"},
 		{"11: a live row with merged_into", `{"series":500,"orders"`, `{"series":500,"merged_into":600,"orders"`, ErrInvalid, "a live row has merged_into"},
 		{"11: a live row with no orders", ex3Row600, `{"series":600}`, ErrInvalid, "a live row has no orders"},
 
-		{"12: an official order not first", `{"type":"official","id":1,`, `{"type":"dvd","id":1,`, ErrInvalid, `orders[0] is "dvd", not the official order`},
+		{"12: an order with no type", `"type":"regional","id":5`, `"id":5`, ErrInvalid, "orders[3] needs type and id"},
+		{"12: an order with no id", `"type":"dvd","id":2,`, `"type":"dvd",`, ErrInvalid, "orders[1] needs type and id"},
+		{"12: no official order", `{"type":"official","id":1,"name":"Aired Order",`, `{"type":"altdvd","id":1,"name":"Aired Order","records":"aired",`, ErrInvalid, `orders[0] is "altdvd", not the official order`},
+		{"12: an official order after another", official500 + "," + dvd500, dvd500 + "," + official500, ErrInvalid, `orders[0] is "dvd", not the official order`},
 		{"12: a type twice", `"type":"alternate","id":4`, `"type":"dvd","id":4`, ErrInvalid, `orders[2]: type "dvd" appears twice`},
 		{"12: a type id twice", `"type":"alternate","id":4`, `"type":"alternate","id":2`, ErrInvalid, "orders[2]: type id 2 appears twice"},
 		{"12: type ids out of order", `"type":"regional","id":5`, `"type":"regional","id":3`, ErrInvalid, "orders[3]: type id 3 is not after 4"},
 		{"12: the absolute order", `"type":"regional","id":5`, `"type":"absolute","id":5`, ErrInvalid, "is the absolute order, which is never published"},
-		{"12: an empty name", `"name":"Regional Order"`, `"name":""`, ErrInvalid, "name is empty"},
+		{"12: an empty name", `"name":"Regional Order"`, `"name":""`, ErrInvalid, "orders[3].name is empty"},
 		{"12: records on the official order", `"name":"Aired Order",`, `"name":"Aired Order","records":"aired",`, ErrInvalid, "the official order has records"},
-		{"12: episodes with no records", `"records":"mixed",`, ``, ErrInvalid, "has records without episodes, or episodes without records"},
+		{"12 precedence: episodes with no records, before records the ids do not compute", `"records":"mixed",`, ``, ErrInvalid, "orders[2] (\"alternate\"): has records without episodes, or episodes without records"},
 		{"12: records with no episodes", `"name":"Regional Order",`, `"name":"Regional Order","records":"own",`, ErrInvalid, "has records without episodes, or episodes without records"},
 		{"12: records the ids do not compute", `"records":"aired"`, `"records":"own"`, ErrInvalid, `records is "own", but its ids are "aired"`},
-		{"12: an unknown records value", `"records":"aired"`, `"records":"some"`, ErrInvalid, "is not aired, own or mixed"},
-		{"12: no orders", ex3Row600, `{"series":600,"orders":[]}`, ErrInvalid, "orders is empty"},
-		{"12: no seasons", `"seasons":[{"season":1,"ids":[7004],"episodes":0}]`, `"seasons":[]`, ErrInvalid, "seasons is empty"},
-		{"12: an order run with no records", `{"season":0,"episode":1,"episode_ids":[9000]}`, `{"season":0,"episode":1,"episode_ids":[]}`, ErrInvalid, "episode_ids is empty"},
+		{"12 precedence: an unknown records value, before records the ids do not compute", `"records":"aired"`, `"records":"some"`, ErrInvalid, `orders[1].records "some" is not aired, own or mixed`},
+		{"12 precedence: an empty orders list, before a live row with none", ex3Row600, `{"series":600,"orders":[]}`, ErrInvalid, "tvdb[1]: orders is empty"},
+		{"12: no seasons", `"seasons":[{"season":1,"ids":[7004],"episodes":0}]`, `"seasons":[]`, ErrInvalid, "orders[3].seasons is empty"},
+		{"12: an empty run list", `"name":"Regional Order",`, `"name":"Regional Order","episodes":[],`, ErrInvalid, "orders[3].episodes is empty"},
+		{"12: an order run with no records", `{"season":0,"episode":1,"episode_ids":[9000]}`, `{"season":0,"episode":1,"episode_ids":[9000]},{"season":0,"episode":5,"episode_ids":[]}`, ErrInvalid, "orders[0].episodes[1].episode_ids is empty"},
 
+		{"13: a season count with no season", `{"season":1,"ids":[7004],"episodes":0}`, `{"ids":[7004],"episodes":0}`, ErrInvalid, "orders[3].seasons[0] needs season and episodes"},
+		{"13: an order run with no episode", `{"season":0,"episode":1,"episode_ids":[9000]}`, `{"season":0,"episode_ids":[9000]}`, ErrInvalid, "orders[0].episodes[0] needs season, episode and episode_ids"},
 		{"13: seasons out of order", ex3DVDSeas, `"seasons":[{"season":2,"ids":[7003],"episodes":2},{"season":1,"ids":[7002,7005],"episodes":2}]`, ErrInvalid, "seasons[1]: season 1 is not after 2"},
-		{"13: season ids out of order", `"ids":[7002,7005]`, `"ids":[7005,7002]`, ErrInvalid, "ids"},
+		{"13: season ids out of order", `"ids":[7002,7005]`, `"ids":[7005,7002]`, ErrInvalid, "orders[1].seasons[0].ids is not ascending and unique at 1"},
 		{"13: a season id twice in the document", `"ids":[7010]`, `"ids":[6999,7001]`, ErrInvalid, "orders[2].seasons[0].ids[1]: season 1's record 7001 is also at tvdb[0].orders[0].seasons[1]"},
 		{"13: a count its runs do not place", `{"season":1,"ids":[7002,7005],"episodes":2}`, `{"season":1,"ids":[7002,7005],"episodes":3}`, ErrInvalid, "season 1 counts 3 episodes, its runs place 2"},
 		{"13: runs in a season seasons does not list", ex3DVDSeas, `"seasons":[{"season":1,"ids":[7002,7005],"episodes":2}]`, ErrInvalid, "its runs place episodes in season 2, which seasons does not list"},
 		{"13: a season with no placements and no ids", `{"season":1,"ids":[7004],"episodes":0}`, `{"season":1,"episodes":0}`, ErrInvalid, "season 1 has no placements and no ids"},
-		{"13: an order run at episode 0", `{"season":0,"episode":1,"episode_ids":[9000]}`, `{"season":0,"episode":0,"episode_ids":[9000]}`, ErrInvalid, "episode"},
-		{"13: an order run ending above the largest number", `{"season":0,"episode":1,"episode_ids":[9000]}`, `{"season":0,"episode":1048576,"episode_ids":[9000,9004]}`, ErrInvalid, "ends at episode 1048577, above 1048576"},
+		{"13 precedence: an order run at episode 0, below 1 before no episode", `{"season":0,"episode":1,"episode_ids":[9000]}`, `{"season":0,"episode":0,"episode_ids":[9000]}`, ErrInvalid, "orders[0].episodes[0].episode is 0, below 1"},
+		{"13: an order run below episode 1", `{"season":0,"episode":1,"episode_ids":[9000]}`, `{"season":0,"episode":-1,"episode_ids":[9000]}`, ErrInvalid, "orders[0].episodes[0].episode is -1, below 1"},
+		{"13: an order run ending above the largest number", `{"season":0,"ids":[7000],"episodes":1},{"season":1,"ids":[7001],"episodes":3}],"episodes":[{"season":0,"episode":1,"episode_ids":[9000]}`, `{"season":0,"ids":[7000],"episodes":2},{"season":1,"ids":[7001],"episodes":3}],"episodes":[{"season":0,"episode":1048576,"episode_ids":[9000,9004]}`, ErrInvalid, "orders[0].episodes[0] ends at episode 1048577, above 1048576"},
 		{"13: order runs out of order", ex3OffRuns, `"episodes":[{"season":1,"episode":1,"episode_ids":[9001,9002,9003]},{"season":0,"episode":1,"episode_ids":[9000]}]`, ErrInvalid, "episodes[1] is not after the run before it"},
 		{"13: a run written in two", `{"season":1,"episode":1,"episode_ids":[9001,9002,9003]}`, `{"season":1,"episode":1,"episode_ids":[9001]},{"season":1,"episode":2,"episode_ids":[9002,9003]}`, ErrInvalid, "episodes[2] continues the run before it, so the two are one run"},
 		{"13: a slot of several records inside a run", ex3AltRuns, `"episodes":[{"season":1,"episode":1,"episode_ids":[9001,9101]},{"season":1,"episode":2,"episode_ids":[9003]}]`, ErrInvalid, "episodes[0] covers S1E2, which holds several records, so each is its own run"},
 		{"13: a placement twice", `{"season":2,"episode":1,"episode_ids":[9003,9000]}`, `{"season":2,"episode":1,"episode_ids":[9003]},{"season":2,"episode":1,"episode_ids":[9003]}`, ErrInvalid, "episodes[2] is not after the run before it"},
 
-		{"14: a record twice in the official order", `"episode_ids":[9001,9002,9003]`, `"episode_ids":[9001,9002,9001]`, ErrInvalid, "orders[0]: episodes[1]: record 9001 sits twice in the official order"},
+		{"14: a record twice in the official order", `{"season":1,"ids":[7001],"episodes":3}],"episodes":[{"season":0,"episode":1,"episode_ids":[9000]},{"season":1,"episode":1,"episode_ids":[9001,9002,9003]}`, `{"season":1,"ids":[7001],"episodes":4}],"episodes":[{"season":0,"episode":1,"episode_ids":[9000]},{"season":1,"episode":1,"episode_ids":[9001,9002,9003,9001]}`, ErrInvalid, "orders[0]: episodes[1]: record 9001 sits twice in the official order"},
 		{"14: a record in two rows", ex3Row600, live600, ErrInvalid, "tvdb[1]: orders[0].episodes[0].episode_ids[1]: record 9001 is also in series 500"},
 
 		{"15: a record not in the official order", ex3TVDB1, `"tvdb":[{"episode_ids":[9101]}]`, ErrInvalid, "episodes[0].tvdb[0]: record 9101 is not in series 500's official order"},
@@ -192,19 +212,20 @@ func TestDecodeVersion3Refuses(t *testing.T) {
 		},
 		{
 			"15: records not at consecutive slots",
-			ex3Regular1 + "," + ex3Regular2,
-			`{"kind":"regular","start":1,"end":2,"anidb_episode_ids":[1001,1002],"tvdb":[{"episode_ids":[9001,9003]}],"tmdb_tv":[{"season":1,"episode":1,"episode_ids":[50001,50002]}]}`,
+			ex3Regular1 + "," + ex3Regular2 + `,{"kind":"regular","start":3,"end":3,"anidb_episode_ids":[1003],"tvdb":[{"episode_ids":[9003]}]`,
+			`{"kind":"regular","start":1,"end":2,"anidb_episode_ids":[1001,1002],"tvdb":[{"episode_ids":[9001,9003]}],"tmdb_tv":[{"season":1,"episode":1,"episode_ids":[50001,50002]}]},` +
+				`{"kind":"regular","start":3,"end":3,"anidb_episode_ids":[1003],"tvdb":[]`,
 			ErrInvalid, "record 9003 is not at the official slot after record 9001",
 		},
 
 		{"16: an order-only record in the official order", ex3Only, only(`{"episode_ids":[9001]}`), ErrInvalid, "tvdb_order_only[0]: record 9001 is not only in a non-official order of series 500"},
 		{"16: an order-only record in no order", ex3Only, only(`{"episode_ids":[9999]}`), ErrInvalid, "tvdb_order_only[0]: record 9999 is not only in a non-official order of series 500"},
 		{"16: an order-only record on a dead row", ex3Only, only(`{"series":600,"episode_ids":[9101]}`), ErrInvalid, "tvdb_order_only[0] names series 600, which has no live row in tvdb"},
-		{"16: two order-only objects with one first id", ex3Only, only(`{"episode_ids":[9101]},{"episode_ids":[9101]}`), ErrInvalid, "tvdb_order_only[1] names record 9101 for episode 2, as tvdb_order_only[0] does"},
+		{"16 precedence: two objects with one first id, a repeat before the order", ex3Only, only(`{"episode_ids":[9101]},{"episode_ids":[9101]}`), ErrInvalid, "tvdb_order_only[1] names record 9101 for episode 2, as tvdb_order_only[0] does"},
 		{"16: an object naming the row's own series", ex3Only, only(`{"series":500,"episode_ids":[9101]}`), ErrInvalid, "tvdb_order_only[0] names series 500, the row's tvdb_id"},
 		{"16: more order-only records than episodes", ex3Only, only(`{"episode_ids":[9101,9101]}`), ErrInvalid, "tvdb_order_only[0] has 2 TVDB records for 1 episodes"},
-		{"16: an object with no records", ex3Only, only(`{}`), ErrInvalid, "tvdb_order_only[0] needs episode_ids"},
-		{"16: an empty order-only list", ex3Only, only(``), ErrInvalid, "tvdb_order_only is empty, which is written absent"},
+		{"16 precedence: an object with no records, no ids before 0 records for 1 episode", ex3Only, only(`{}`), ErrInvalid, "tvdb_order_only[0] needs episode_ids"},
+		{"16: an empty order-only list", ex3TVDB1, ex3TVDB1 + `,"tvdb_order_only":[]`, ErrInvalid, "episodes[0].tvdb_order_only is empty, which is written absent"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			doc, err := decodeEdit(t, good, [2]string{tc.old, tc.new})
@@ -215,18 +236,21 @@ func TestDecodeVersion3Refuses(t *testing.T) {
 	}
 }
 
-// Each edit of the version 3 example, on a table that also holds the
-// records its order-only objects name (the alternate order's own records
-// 9102 to 9105, or series 450's row), breaks one rule of design part 2.5.
+// Each edit of the version 3 example, on an example that also holds what
+// the edit needs (the alternate order's own records 9102 to 9105, series
+// 450's row, or an anime row with no tvdb_id), breaks one rule of design
+// part 2.5.
 func TestDecodeVersion3RefusesOnMoreRecords(t *testing.T) {
 	good := example3(t)
 	more, row450 := [2]string{ex3AltOrder, ex3AltMore}, [2]string{ex3Table500, `"tvdb":[` + ex3Row450 + `,{"series":500`}
+	noTVDB := [2]string{`{"anidb_id":200,`, `{"anidb_id":150,"type":"OVA"},{"anidb_id":200,`}
 	const twoRuns = ex3Regular1 + "," + ex3Regular2
 	for _, tc := range []struct {
 		table          [2]string
 		name, old, new string
 		says           string
 	}{
+		{noTVDB, "11: a row with no series", ex3Table500, `"tvdb":[{"dead":true,"merged_into":500},{"series":500`, "tvdb[0]: series is missing"},
 		{
 			more, "16: two order-only objects naming one record for a later episode", twoRuns,
 			ex3TwoObjects(`{"episode_ids":[9101,9103]},{"episode_ids":[9102,9103]}`),

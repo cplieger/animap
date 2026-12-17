@@ -99,7 +99,8 @@ const (
 type State int
 
 const (
-	// Unstated is a run that omits the member: the document states nothing.
+	// Unstated is a run that omits the member, or on TMDB TV no run: the
+	// document states nothing.
 	Unstated State = iota
 	// Nowhere is an episode that lands nowhere there.
 	Nowhere
@@ -332,9 +333,10 @@ func (x *Index) row(aid int) *Anime {
 // ref's kind is not one of the six or its number is below 1, when its
 // anime has no row, or when the row carries no AniDB episode list and no
 // run covers the number and it is past the kind's last. Otherwise a
-// covering run gives its statements and movies; with none it lands nowhere
-// on TVDB, is unstated on TMDB TV and is no movie. A covering run with ids
-// makes it Listed, and else it is NotListed on a row with AniDB's list.
+// covering run gives its statements and movies; with none it lands
+// nowhere on TVDB (off TVDB on a row with no tvdb_id), is unstated on TMDB
+// TV (nil on version 2) and is no movie. A covering run with ids makes it
+// Listed, and else it is NotListed on a row with AniDB's list.
 func (x *Index) Episode(ref Ref) (Episode, bool) {
 	if ref.Kind.order() < 0 || ref.Number < 1 {
 		return Episode{}, false
@@ -757,7 +759,7 @@ func landingsAt[T located](x *Index, rows []int, on int, at OrderSlot, list func
 			ts, row := list(a, r)
 			for _, t := range ts {
 				season, episode := t.key()
-				if off := at.Episode - episode; resolved(t.own(), row) == on && season == at.Season && off >= 0 && off <= r.End-r.Start {
+				if off := at.Episode - episode; t.on(row) == on && season == at.Season && off >= 0 && off <= r.End-r.Start {
 					out = append(out, Landing{AniDBEpisode: episodeAt(a.AniDBID, r, off), Default: t.byDefault()})
 				}
 			}
@@ -902,8 +904,9 @@ type reach struct {
 	exact       bool
 }
 
-// reachOf is where a's regular episodes land on on, whose targets list
-// gives with their row's id; false for nowhere.
+// reachOf is the earliest and the latest slot of on where a regular
+// target of a, which list gives with its row's id, places an episode; the
+// slots between them may hold none. False when no regular target is on on.
 func reachOf[T located](a *Anime, on int, list func(*Anime, *Run) ([]T, int)) (reach, bool) {
 	rc := reach{exact: true}
 	found := false
@@ -914,7 +917,7 @@ func reachOf[T located](a *Anime, on int, list func(*Anime, *Run) ([]T, int)) (r
 		}
 		ts, row := list(a, r)
 		for _, t := range ts {
-			if resolved(t.own(), row) == on {
+			if t.on(row) == on {
 				season, episode := t.key()
 				l := reach{first: OrderSlot{season, episode}, last: OrderSlot{season, episode + r.End - r.Start}, exact: !t.byDefault()}
 				if found {
@@ -1023,7 +1026,7 @@ func (x *Index) OrderOnly(ref Ref) []TVDBRecord {
 	}
 	out := make([]TVDBRecord, 0, len(r.TVDBOrderOnly))
 	for _, o := range r.TVDBOrderOnly {
-		out = append(out, TVDBRecord{resolved(o.Series, a.TVDBID), o.EpisodeIDs[ref.Number-r.Start]})
+		out = append(out, TVDBRecord{o.on(a.TVDBID), o.EpisodeIDs[ref.Number-r.Start]})
 	}
 	slices.SortFunc(out, func(p, q TVDBRecord) int { return cmp.Or(cmp.Compare(p.Series, q.Series), cmp.Compare(p.ID, q.ID)) })
 	return out

@@ -115,19 +115,35 @@ func (a *Anime) TMDBTVShows() []int {
 // idSet is the positive ids added to it, each once, in the order first
 // added.
 type idSet struct {
-	seen map[int]bool
-	ids  []int
+	index map[int]bool
+	ids   []int
 }
 
+// idScan is how many ids an idSet scans before it indexes them: real rows
+// name one or two series or shows, and a hostile row stays linear.
+const idScan = 8
+
 func (s *idSet) add(id int) {
-	if id <= 0 || s.seen[id] {
+	if id <= 0 || s.has(id) {
 		return
 	}
-	if s.seen == nil {
-		s.seen = map[int]bool{}
-	}
-	s.seen[id] = true
 	s.ids = append(s.ids, id)
+	switch {
+	case s.index != nil:
+		s.index[id] = true
+	case len(s.ids) > idScan:
+		s.index = make(map[int]bool, 2*len(s.ids))
+		for _, v := range s.ids {
+			s.index[v] = true
+		}
+	}
+}
+
+func (s *idSet) has(id int) bool {
+	if s.index != nil {
+		return s.index[id]
+	}
+	return slices.Contains(s.ids, id)
 }
 
 // Last is the highest episode number of each kind the document places; 0
@@ -212,13 +228,17 @@ type Target struct {
 }
 
 // on is the series t is on, for a target of a row on series row.
-func (t Target) on(row int) int { return resolved(t.Series, row) }
+func (t Target) on(row int) int { return ownID(t.Series).or(row) }
 
-// resolved is a target's series or show: its own when it names one, else
-// its row's.
-func resolved(own, row int) int {
-	if own > 0 {
-		return own
+// ownID is the series or show an element of a run list names, 0 for its
+// row's.
+type ownID int
+
+// or is the id the element is on: id when it names one, else row, its
+// row's.
+func (id ownID) or(row int) int {
+	if id > 0 {
+		return int(id)
 	}
 	return row
 }
@@ -232,6 +252,10 @@ type OrderOnly struct {
 	Series     int   `json:"series,omitempty"`
 	EpisodeIDs []int `json:"episode_ids"`
 }
+
+// on is the series o's records are in, for an object of a row on series
+// row.
+func (o OrderOnly) on(row int) int { return ownID(o.Series).or(row) }
 
 // TMDBTarget is a TMDB TV episode in TMDB's default order as a row writes
 // it. Show is the TMDB TV show it is on when that is not the row's
@@ -247,7 +271,7 @@ type TMDBTarget struct {
 }
 
 // on is the show t is on, for a target of a row on show row.
-func (t TMDBTarget) on(row int) int { return resolved(t.Show, row) }
+func (t TMDBTarget) on(row int) int { return ownID(t.Show).or(row) }
 
 // SeriesOrders is one TVDB series' row of the episode-order table: a live
 // row holds Orders, official first, and OrdersIncomplete when the
@@ -317,34 +341,26 @@ type OrderRun struct {
 }
 
 // ExtendedBy reports whether next continues r, so Decode refuses the pair
-// and a producer writes it as one run: the next number of r's kind, AniDB
-// listing both or neither; tvdb and tmdb_tv each absent in both or as many
-// targets in both, each one episode on from its pair (TVDB: series,
-// season, Default, ids in both or neither; TMDB TV: show, season);
-// order-only objects on the same series; equal TMDBMovies. A version 3
-// record-form target is compared by the aired slot Decode fills in Season
-// and Episode, so a producer building one sets it.
+// (a producer writes one run): next is r's kind from r.End+1; AniDB lists
+// both or neither; tvdb and tmdb_tv each absent in both or in both with
+// as many targets, each of next's starting just past where r's at its
+// index ends (TVDB: same series, season, Default, ids in both or neither;
+// TMDB TV: same show, season); as many order-only objects, on the series
+// of r's at their index; equal TMDBMovies. A record-form target compares
+// by its slot, which Decode fills in and a producer building one sets.
 func (r *Run) ExtendedBy(next *Run) bool {
-	if r.Kind != next.Kind || r.End != next.Start-1 || (r.AniDBEpisodeIDs == nil) != (next.AniDBEpisodeIDs == nil) {
+	if r.Kind != next.Kind || r.End != next.Start-1 || (r.AniDBEpisodeIDs == nil) != (next.AniDBEpisodeIDs == nil) ||
+		(r.TVDB == nil) != (next.TVDB == nil) || (r.TMDBTV == nil) != (next.TMDBTV == nil) {
 		return false
 	}
 	step := next.Start - r.Start
-	return pairwise(r.TVDB, next.TVDB, func(a, b Target) bool {
+	return slices.EqualFunc(r.targets(), next.targets(), func(a, b Target) bool {
 		return a.Series == b.Series && a.Season == b.Season && a.Default == b.Default && a.Episode+step == b.Episode &&
 			(a.EpisodeIDs == nil) == (b.EpisodeIDs == nil)
-	}) && pairwise(r.TMDBTV, next.TMDBTV, func(a, b TMDBTarget) bool {
+	}) && slices.EqualFunc(r.tmdbTargets(), next.tmdbTargets(), func(a, b TMDBTarget) bool {
 		return a.Show == b.Show && a.Season == b.Season && a.Episode+step == b.Episode
 	}) && slices.EqualFunc(r.TVDBOrderOnly, next.TVDBOrderOnly, func(a, b OrderOnly) bool { return a.Series == b.Series }) &&
 		slices.Equal(r.TMDBMovies, next.TMDBMovies)
-}
-
-// pairwise reports whether a and b are both nil, or both lists of one
-// length whose pairs are all same.
-func pairwise[T any](a, b *[]T, same func(x, y T) bool) bool {
-	if a == nil || b == nil {
-		return a == nil && b == nil
-	}
-	return slices.EqualFunc(*a, *b, same)
 }
 
 // Entry is one AniList entry: its type, its ids and the AniDB episodes it

@@ -129,6 +129,23 @@ func TestRunExtendedByVersion3(t *testing.T) {
 	if !nowhere.ExtendedBy(&Run{Kind: Other, Start: 2, End: 2, TMDBTV: tmdb()}) {
 		t.Error("ExtendedBy of two runs stating tmdb_tv [] = false, want true")
 	}
+	unstated := Run{Kind: Other, Start: 1, End: 1}
+	for _, tc := range []struct {
+		name      string
+		first     Run
+		following Run
+	}{
+		{"tmdb_tv [] by no tmdb_tv", nowhere, Run{Kind: Other, Start: 2, End: 2}},
+		{"no tmdb_tv by tmdb_tv []", unstated, Run{Kind: Other, Start: 2, End: 2, TMDBTV: tmdb()}},
+		{"tvdb [] by no tvdb", Run{Kind: Other, Start: 1, End: 1, TVDB: targets()}, Run{Kind: Other, Start: 2, End: 2}},
+		{"no tvdb by tvdb []", unstated, Run{Kind: Other, Start: 2, End: 2, TVDB: targets()}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.first.ExtendedBy(&tc.following) {
+				t.Error("ExtendedBy of a stated empty list and an absent one = true, want false")
+			}
+		})
+	}
 }
 
 func TestTVDBSeries(t *testing.T) {
@@ -169,6 +186,28 @@ func TestTMDBTVShows(t *testing.T) {
 				t.Errorf("TMDBTVShows() = %v, want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+// An idSet keeps each positive id once, in first-added order, builds its
+// index once it holds more than idScan ids, and then answers from it.
+func TestIDSet(t *testing.T) {
+	var s idSet
+	var want []int
+	for id := idScan + 2; id >= 1; id-- {
+		for _, add := range []int{id, 0, -id, idScan + 2, id} {
+			s.add(add)
+		}
+		want = append(want, id)
+		if indexed := s.index != nil; indexed != (len(s.ids) > idScan) || indexed && len(s.index) != len(s.ids) {
+			t.Fatalf("with %d ids, the index holds %d", len(s.ids), len(s.index))
+		}
+	}
+	if !slices.Equal(s.ids, want) {
+		t.Errorf("ids = %v, want %v", s.ids, want)
+	}
+	if indexOnly := (idSet{index: s.index}); !indexOnly.has(1) {
+		t.Error("has(1) = false on the index alone, want true")
 	}
 }
 

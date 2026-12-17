@@ -833,12 +833,12 @@ func (w *walker) runMember(what string, r *Run, key string) (bool, error) {
 }
 
 // targetSpans holds each of r's targets to the run's span: one TVDB
-// episode id per episode when it has them, and its last landing, which
-// the lookups compute as its episode plus the span, at most maxNumber; one
-// TMDB episode id per episode, and its last landing the same; and one TVDB
-// record per episode in each order-only object, an episode naming a record
-// once. A record-form target's landings are checked against the TVDB table
-// once Decode fills them.
+// episode id per episode when it has them, and its last landing, its
+// episode plus the span less one, at most maxNumber; one TMDB episode id
+// per episode, and its last landing the same; and one TVDB record per
+// episode in each order-only object, an episode naming a record once. A
+// record-form target has no slot yet: orderTable.fill holds its records to
+// the official order and then sets it.
 func targetSpans(what string, r *Run) error {
 	span := r.End - r.Start + 1
 	if r.TVDB != nil {
@@ -908,9 +908,10 @@ func (w *walker) episodeIDs(what string, dst *[]int) error {
 	return err
 }
 
-// targets reads a run's TVDB targets. A version 2 target names its season
-// and episode, and may hold ids; a version 3 target is in record form,
-// episode_ids alone, or in slot form, season and episode alone.
+// targets reads a run's TVDB targets, each with an optional series and
+// default. A version 2 target names its season and episode, and may hold
+// ids; a version 3 target holds either episode_ids (the record form) or a
+// season and an episode (the slot form).
 func (w *walker) targets(what string, dst *[]Target) error {
 	_, err := w.array(what, func(i int) error {
 		at := fmt.Sprintf("%s[%d]", what, i)

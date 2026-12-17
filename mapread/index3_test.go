@@ -231,6 +231,14 @@ func TestVersion3LookupsReturnCopies(t *testing.T) {
 	if got := x.InOrder(500, "dvd", 9001); !reflect.DeepEqual(got, []OrderSlot{{1, 1}}) {
 		t.Errorf("InOrder(dvd, 9001) after editing a result = %+v", got)
 	}
+	gotRows, _ := x.Orders(500)
+	if wantRows, _ := want.Orders(500); !reflect.DeepEqual(gotRows, wantRows) {
+		t.Errorf("Orders(500) after editing a result = %+v", gotRows)
+	}
+	gotAnime, _ := x.Anime(100)
+	if wantAnime, _ := want.Anime(100); !reflect.DeepEqual(gotAnime, wantAnime) {
+		t.Errorf("Anime(100) after editing a result = %+v", gotAnime)
+	}
 }
 
 // ContentHash covers the table: a document differing only there hashes

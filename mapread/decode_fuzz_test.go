@@ -9,14 +9,14 @@ import (
 	"testing/iotest"
 )
 
-// FuzzDecode_canonical holds Decode to its contract on any input: alike
-// read whole or one byte at a time; no document with a refusal; every
-// Statement in a closed state and a reference naming no episode false;
-// AtTVDB, AtTVDBEpisodeID, AtTMDBTV, AtTMDBTVEpisodeID and AtTMDBMovie
-// finding each run's first episode where it lands; TVDBSeasons counting every entry episode on every series
-// as TVDBReading.On reads it; Routes and Movies agreeing with Episode's
-// answer for each episode; and a document Encode can express
-// re-encoding to a canonical form Decode accepts and reads back equal.
+// FuzzDecode_canonical holds Decode to its contract on any input: equal
+// documents, error presence and refusal class whole and one byte at a time;
+// no document with an error; every Statement closed, and Episode false for
+// a kind not one of the six or a number below 1; AtTVDB, AtTVDBEpisodeID,
+// AtTMDBTV, AtTMDBTVEpisodeID and AtTMDBMovie finding each run's first
+// episode where it lands; TVDBSeasons counting every entry episode as
+// TVDBReading.On reads it; Routes and Movies agreeing with Episode; and an
+// expressible document read back equal after Encode.
 func FuzzDecode_canonical(f *testing.F) {
 	b, err := Encode(sample())
 	if err != nil {
@@ -70,8 +70,9 @@ func FuzzDecode_canonical(f *testing.F) {
 	f.Fuzz(func(t *testing.T, data []byte) {
 		lim := Limits{MaxDocumentBytes: 1 << 20, MaxRows: 1 << 10, MaxRowBytes: 1 << 14, MaxEpisodes: 1 << 12}
 		doc, err := Decode(bytes.NewReader(data), lim)
-		if _, oneByte := Decode(iotest.OneByteReader(bytes.NewReader(data)), lim); (err == nil) != (oneByte == nil) {
-			t.Fatalf("Decode = %v whole and %v one byte at a time", err, oneByte)
+		oneDoc, oneErr := Decode(iotest.OneByteReader(bytes.NewReader(data)), lim)
+		if (err == nil) != (oneErr == nil) || Refusal(err) != Refusal(oneErr) || !reflect.DeepEqual(doc, oneDoc) {
+			t.Fatalf("Decode = %v whole and %v one byte at a time, or the two documents differ", err, oneErr)
 		}
 		if err != nil {
 			if doc != nil {

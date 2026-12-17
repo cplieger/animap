@@ -549,10 +549,12 @@ func TestAddEpisodesCannotWrap(t *testing.T) {
 	}
 }
 
-// A member Decode does not know is ignored at every level, so one added
-// within version 2 reads with this reader, and so is each member of an
-// anime row, run or entry that the earlier version 2 shape had, except
-// tmdb_tv_id, which version 3 defines (TestDecodeRefusesVersion3Members).
+// A member Decode does not know is ignored at every level (at the top only
+// after version), so one added within version 2 reads with this reader,
+// and so are the members of the earlier version 2 shape it adds (a row's
+// tmdb_movie_ids, a run's tmdb, an entry's episodes, the ids' kitsu); that
+// shape's tmdb_tv_id is not ignored, since version 3 defines it
+// (TestDecodeRefusesVersion3Members).
 func TestDecodeIgnoresUnknownMembers(t *testing.T) {
 	good := encodeSample(t)
 	body := good
