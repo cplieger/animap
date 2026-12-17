@@ -39,7 +39,7 @@ func validate(doc *Document, lim Limits) error {
 		byID[a.AniDBID] = a
 	}
 	if table != nil {
-		if err := table.named(doc); err != nil {
+		if err := checkNamedSeries(doc); err != nil {
 			return err
 		}
 	}

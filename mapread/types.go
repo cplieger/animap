@@ -84,30 +84,50 @@ type Anime struct {
 // when a has one, then each other series a target names, in run order,
 // each once. It is empty for an anime on no TVDB series.
 func (a *Anime) TVDBSeries() []int {
-	out := appendNew(nil, a.TVDBID)
+	var s idSet
+	s.add(a.TVDBID)
 	for i := range a.Episodes {
 		if ts := a.Episodes[i].TVDB; ts != nil {
 			for _, t := range *ts {
-				out = appendNew(out, t.Series)
+				s.add(t.Series)
 			}
 		}
 	}
-	return out
+	return s.ids
 }
 
 // TMDBTVShows is every TMDB TV show a's episodes may be on: TMDBTVID
 // first when a has one, then each other show a target names, in run
 // order, each once. It is empty for an anime on no TMDB TV show.
 func (a *Anime) TMDBTVShows() []int {
-	out := appendNew(nil, a.TMDBTVID)
+	var s idSet
+	s.add(a.TMDBTVID)
 	for i := range a.Episodes {
 		if ts := a.Episodes[i].TMDBTV; ts != nil {
 			for _, t := range *ts {
-				out = appendNew(out, t.Show)
+				s.add(t.Show)
 			}
 		}
 	}
-	return out
+	return s.ids
+}
+
+// idSet is the positive ids added to it, each once, in the order first
+// added.
+type idSet struct {
+	seen map[int]bool
+	ids  []int
+}
+
+func (s *idSet) add(id int) {
+	if id <= 0 || s.seen[id] {
+		return
+	}
+	if s.seen == nil {
+		s.seen = map[int]bool{}
+	}
+	s.seen[id] = true
+	s.ids = append(s.ids, id)
 }
 
 // Last is the highest episode number of each kind the document places; 0
@@ -298,11 +318,12 @@ type OrderRun struct {
 
 // ExtendedBy reports whether next continues r, so Decode refuses the pair
 // and a producer writes it as one run: the next number of r's kind, AniDB
-// listing both or neither, TVDB targets alike one episode on (series,
-// season, Default, ids in both or neither), order-only objects on the same
-// series, TMDB TV targets alike one episode on (show, season), and equal
-// TMDBMovies. A version 3 record-form target is compared by the aired slot
-// Decode fills in Season and Episode, so a producer building one sets it.
+// listing both or neither; tvdb and tmdb_tv each absent in both or as many
+// targets in both, each one episode on from its pair (TVDB: series,
+// season, Default, ids in both or neither; TMDB TV: show, season);
+// order-only objects on the same series; equal TMDBMovies. A version 3
+// record-form target is compared by the aired slot Decode fills in Season
+// and Episode, so a producer building one sets it.
 func (r *Run) ExtendedBy(next *Run) bool {
 	if r.Kind != next.Kind || r.End != next.Start-1 || (r.AniDBEpisodeIDs == nil) != (next.AniDBEpisodeIDs == nil) {
 		return false

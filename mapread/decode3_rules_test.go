@@ -26,9 +26,14 @@ const (
 	ex3AltRuns  = `"episodes":[{"season":1,"episode":1,"episode_ids":[9001,9101,9003]}]`
 	ex3Regional = `{"type":"regional","id":5,"name":"Regional Order","seasons":[{"season":1,"ids":[7004],"episodes":0}]}`
 	ex3AltOrder = `{"season":1,"ids":[7010],"episodes":3}],` + ex3AltRuns
-	// ex3AltMore is the alternate order with the own records 9102 and 9103
+	// ex3AltMore is the alternate order with the own records 9102 to 9105
 	// after its three.
-	ex3AltMore = `{"season":1,"ids":[7010],"episodes":5}],"episodes":[{"season":1,"episode":1,"episode_ids":[9001,9101,9003,9102,9103]}]`
+	ex3AltMore = `{"season":1,"ids":[7010],"episodes":7}],"episodes":[{"season":1,"episode":1,"episode_ids":[9001,9101,9003,9102,9103,9104,9105]}]`
+	// ex3Row450 is a live row of series 450 whose alternate order holds the
+	// own record 9301.
+	ex3Row450 = `{"series":450,"orders":[{"type":"official","id":1,"name":"Aired Order","seasons":[{"season":1,"ids":[7450],"episodes":1}],"episodes":[{"season":1,"episode":1,"episode_ids":[9300]}]},` +
+		`{"type":"alternate","id":4,"name":"Alternate Order","records":"own","seasons":[{"season":1,"ids":[7451],"episodes":1}],"episodes":[{"season":1,"episode":1,"episode_ids":[9301]}]}]}`
+	ex3Table500 = `"tvdb":[{"series":500`
 )
 
 // ex3TwoObjects is regular 1 and 2 as one run with the order-only objects
@@ -48,13 +53,20 @@ func example3(t *testing.T) string {
 	return string(b)
 }
 
-// decodeEdit decodes good with old replaced by new once.
-func decodeEdit(t *testing.T, good, old, new string) (*Document, error) {
+// decodeEdit decodes good with each edit's old replaced by its new once,
+// in turn; an edit whose old is empty is none.
+func decodeEdit(t *testing.T, good string, edits ...[2]string) (*Document, error) {
 	t.Helper()
-	if !strings.Contains(good, old) {
-		t.Fatalf("Setup: the example lacks %q", old)
+	for _, e := range edits {
+		if e[0] == "" {
+			continue
+		}
+		if !strings.Contains(good, e[0]) {
+			t.Fatalf("Setup: the example lacks %q", e[0])
+		}
+		good = strings.Replace(good, e[0], e[1], 1)
 	}
-	return Decode(strings.NewReader(strings.Replace(good, old, new, 1)), DefaultLimits())
+	return Decode(strings.NewReader(good), DefaultLimits())
 }
 
 // Each edit of the version 3 example breaks one rule of design part 2.5,
@@ -155,7 +167,7 @@ func TestDecodeVersion3Refuses(t *testing.T) {
 
 		{"13: seasons out of order", ex3DVDSeas, `"seasons":[{"season":2,"ids":[7003],"episodes":2},{"season":1,"ids":[7002,7005],"episodes":2}]`, ErrInvalid, "seasons[1]: season 1 is not after 2"},
 		{"13: season ids out of order", `"ids":[7002,7005]`, `"ids":[7005,7002]`, ErrInvalid, "ids"},
-		{"13: a season id twice in the document", `"ids":[7010]`, `"ids":[6999,7001]`, ErrInvalid, "orders[2].seasons[0].ids[1]: season 1's record 7001 is also in series 500"},
+		{"13: a season id twice in the document", `"ids":[7010]`, `"ids":[6999,7001]`, ErrInvalid, "orders[2].seasons[0].ids[1]: season 1's record 7001 is also at tvdb[0].orders[0].seasons[1]"},
 		{"13: a count its runs do not place", `{"season":1,"ids":[7002,7005],"episodes":2}`, `{"season":1,"ids":[7002,7005],"episodes":3}`, ErrInvalid, "season 1 counts 3 episodes, its runs place 2"},
 		{"13: runs in a season seasons does not list", ex3DVDSeas, `"seasons":[{"season":1,"ids":[7002,7005],"episodes":2}]`, ErrInvalid, "its runs place episodes in season 2, which seasons does not list"},
 		{"13: a season with no placements and no ids", `{"season":1,"ids":[7004],"episodes":0}`, `{"season":1,"episodes":0}`, ErrInvalid, "season 1 has no placements and no ids"},
@@ -189,31 +201,57 @@ func TestDecodeVersion3Refuses(t *testing.T) {
 		{"16: an order-only record in no order", ex3Only, only(`{"episode_ids":[9999]}`), ErrInvalid, "tvdb_order_only[0]: record 9999 is not only in a non-official order of series 500"},
 		{"16: an order-only record on a dead row", ex3Only, only(`{"series":600,"episode_ids":[9101]}`), ErrInvalid, "tvdb_order_only[0] names series 600, which has no live row in tvdb"},
 		{"16: two order-only objects with one first id", ex3Only, only(`{"episode_ids":[9101]},{"episode_ids":[9101]}`), ErrInvalid, "tvdb_order_only[1] names record 9101 for episode 2, as tvdb_order_only[0] does"},
-		{
-			"16: two order-only objects naming one record for a later episode", ex3Regular1 + "," + ex3Regular2,
-			ex3TwoObjects(`{"episode_ids":[9101,9103]},{"episode_ids":[9102,9103]}`), ErrInvalid,
-			"episodes[0].tvdb_order_only[1] names record 9103 for episode 2, as tvdb_order_only[0] does",
-		},
-		{
-			"16: a third order-only object naming the first one's record", ex3Regular1 + "," + ex3Regular2,
-			ex3TwoObjects(`{"episode_ids":[9101,9103]},{"episode_ids":[9102,9101]},{"episode_ids":[9103,9103]}`), ErrInvalid,
-			"episodes[0].tvdb_order_only[2] names record 9103 for episode 2, as tvdb_order_only[0] does",
-		},
-		{
-			"16: a third order-only object naming the second one's record", ex3Regular1 + "," + ex3Regular2,
-			ex3TwoObjects(`{"episode_ids":[9101,9103]},{"episode_ids":[9102,9104]},{"episode_ids":[9105,9104]}`), ErrInvalid,
-			"episodes[0].tvdb_order_only[2] names record 9104 for episode 2, as tvdb_order_only[1] does",
-		},
-		{"16: a series below the row's after an object on the row's", ex3Only, only(`{"episode_ids":[9101]},{"series":499,"episode_ids":[9102]}`), ErrInvalid, "tvdb_order_only[1] is not after the object before it"},
 		{"16: an object naming the row's own series", ex3Only, only(`{"series":500,"episode_ids":[9101]}`), ErrInvalid, "tvdb_order_only[0] names series 500, the row's tvdb_id"},
-		{"16: more order-only records than episodes", ex3Only, only(`{"episode_ids":[9101,9102]}`), ErrInvalid, "tvdb_order_only[0] has 2 TVDB records for 1 episodes"},
+		{"16: more order-only records than episodes", ex3Only, only(`{"episode_ids":[9101,9101]}`), ErrInvalid, "tvdb_order_only[0] has 2 TVDB records for 1 episodes"},
 		{"16: an object with no records", ex3Only, only(`{}`), ErrInvalid, "tvdb_order_only[0] needs episode_ids"},
 		{"16: an empty order-only list", ex3Only, only(``), ErrInvalid, "tvdb_order_only is empty, which is written absent"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			doc, err := decodeEdit(t, good, tc.old, tc.new)
+			doc, err := decodeEdit(t, good, [2]string{tc.old, tc.new})
 			if !errors.Is(err, tc.want) || doc != nil || !strings.Contains(err.Error(), tc.says) {
 				t.Errorf("Decode = %v, %v; want %v saying %q", doc, err, tc.want, tc.says)
+			}
+		})
+	}
+}
+
+// Each edit of the version 3 example, on a table that also holds the
+// records its order-only objects name (the alternate order's own records
+// 9102 to 9105, or series 450's row), breaks one rule of design part 2.5.
+func TestDecodeVersion3RefusesOnMoreRecords(t *testing.T) {
+	good := example3(t)
+	more, row450 := [2]string{ex3AltOrder, ex3AltMore}, [2]string{ex3Table500, `"tvdb":[` + ex3Row450 + `,{"series":500`}
+	const twoRuns = ex3Regular1 + "," + ex3Regular2
+	for _, tc := range []struct {
+		table          [2]string
+		name, old, new string
+		says           string
+	}{
+		{
+			more, "16: two order-only objects naming one record for a later episode", twoRuns,
+			ex3TwoObjects(`{"episode_ids":[9101,9103]},{"episode_ids":[9102,9103]}`),
+			"episodes[0].tvdb_order_only[1] names record 9103 for episode 2, as tvdb_order_only[0] does",
+		},
+		{
+			more, "16: a third order-only object naming the first one's record", twoRuns,
+			ex3TwoObjects(`{"episode_ids":[9101,9103]},{"episode_ids":[9102,9101]},{"episode_ids":[9103,9103]}`),
+			"episodes[0].tvdb_order_only[2] names record 9103 for episode 2, as tvdb_order_only[0] does",
+		},
+		{
+			more, "16: a third order-only object naming the second one's record", twoRuns,
+			ex3TwoObjects(`{"episode_ids":[9101,9103]},{"episode_ids":[9102,9104]},{"episode_ids":[9105,9104]}`),
+			"episodes[0].tvdb_order_only[2] names record 9104 for episode 2, as tvdb_order_only[1] does",
+		},
+		{
+			row450, "16: a series below the row's after an object on the row's", ex3Only,
+			`"tvdb_order_only":[{"episode_ids":[9101]},{"series":450,"episode_ids":[9301]}]`,
+			"tvdb_order_only[1] is not after the object before it",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			doc, err := decodeEdit(t, good, tc.table, [2]string{tc.old, tc.new})
+			if !errors.Is(err, ErrInvalid) || doc != nil || !strings.Contains(err.Error(), tc.says) {
+				t.Errorf("Decode = %v, %v; want %v saying %q", doc, err, ErrInvalid, tc.says)
 			}
 		})
 	}
@@ -222,8 +260,6 @@ func TestDecodeVersion3Refuses(t *testing.T) {
 // Each edit of the version 3 example is valid, and the lookups read it.
 func TestDecodeVersion3Accepts(t *testing.T) {
 	good := example3(t)
-	const row450 = `{"series":450,"orders":[{"type":"official","id":1,"name":"Aired Order","seasons":[{"season":1,"ids":[7450],"episodes":1}],"episodes":[{"season":1,"episode":1,"episode_ids":[9300]}]},` +
-		`{"type":"alternate","id":4,"name":"Alternate Order","records":"own","seasons":[{"season":1,"ids":[7451],"episodes":1}],"episodes":[{"season":1,"episode":1,"episode_ids":[9301]}]}]}`
 	regular := func(n, id int) Landing { return landing(100, Regular, n, id, false) }
 	for _, tc := range []struct {
 		check          func(*testing.T, *Index)
@@ -232,7 +268,7 @@ func TestDecodeVersion3Accepts(t *testing.T) {
 	}{
 		{
 			name: "a table row only an order-only object names, its series below the row's",
-			old:  `"tvdb":[{"series":500`, new: `"tvdb":[` + row450 + `,{"series":500`,
+			old:  ex3Table500, new: `"tvdb":[` + ex3Row450 + `,{"series":500`,
 			also: [2]string{ex3Only, `"tvdb_order_only":[{"series":450,"episode_ids":[9301]},{"episode_ids":[9101]}]`},
 			check: func(t *testing.T, x *Index) {
 				if _, ok := x.Orders(450); !ok {
@@ -376,11 +412,7 @@ func TestDecodeVersion3Accepts(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			body := good
-			if tc.also[0] != "" {
-				body = strings.Replace(body, tc.also[0], tc.also[1], 1)
-			}
-			doc, err := decodeEdit(t, body, tc.old, tc.new)
+			doc, err := decodeEdit(t, good, tc.also, [2]string{tc.old, tc.new})
 			if err != nil {
 				t.Fatalf("Decode = %v", err)
 			}

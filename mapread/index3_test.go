@@ -13,7 +13,7 @@ func example3Index(t *testing.T, old, new string) *Index {
 	good := example3(t)
 	doc, err := Decode(strings.NewReader(good), DefaultLimits())
 	if old != "" {
-		doc, err = decodeEdit(t, good, old, new)
+		doc, err = decodeEdit(t, good, [2]string{old, new})
 	}
 	if err != nil {
 		t.Fatalf("Decode = %v", err)

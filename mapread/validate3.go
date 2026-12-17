@@ -26,7 +26,7 @@ type tableRow struct {
 // the document; a record in one row only.
 func newOrderTable(rows []SeriesOrders) (*orderTable, error) {
 	t := &orderTable{rows: make(map[int]*tableRow, len(rows))}
-	ids := tableIDs{seasons: map[int]int{}, records: map[int]int{}}
+	ids := tableIDs{seasons: map[int]seasonPlace{}, records: map[int]int{}}
 	for i := range rows {
 		s := &rows[i]
 		if i > 0 && s.Series <= rows[i-1].Series {
@@ -34,7 +34,7 @@ func newOrderTable(rows []SeriesOrders) (*orderTable, error) {
 		}
 		tr := &tableRow{row: s, aired: map[int]orderSlot{}, held: map[orderSlot]int{}, others: map[int]bool{}}
 		for j := range s.Orders {
-			if err := ids.addOrder(tr, j); err != nil {
+			if err := ids.addOrder(tr, i, j); err != nil {
 				return nil, invalid(keyTVDB, i, "orders[%d].%v", j, err)
 			}
 		}
@@ -43,21 +43,27 @@ func newOrderTable(rows []SeriesOrders) (*orderTable, error) {
 	return t, nil
 }
 
-// tableIDs is the series each season record id and each episode record
-// read so far is in.
-type tableIDs struct{ seasons, records map[int]int }
+// tableIDs is where each season record id read so far is, and the
+// series each episode record read so far is in.
+type tableIDs struct {
+	seasons map[int]seasonPlace
+	records map[int]int
+}
 
-// addOrder adds order j of tr's row to ids and tr: its season records,
-// each once in the document, and its episode records, each in one row
-// only, the official order's at their slots.
-func (ids tableIDs) addOrder(tr *tableRow, j int) error {
+// seasonPlace is tvdb[row].orders[order].seasons[season].
+type seasonPlace struct{ row, order, season int }
+
+// addOrder adds order j of tr's row, tvdb[row], to ids and tr: its season
+// records, each once in the document, and its episode records, each in
+// one row only, the official order's at their slots.
+func (ids tableIDs) addOrder(tr *tableRow, row, j int) error {
 	series, o := tr.row.Series, &tr.row.Orders[j]
 	for k, c := range o.Seasons {
 		for m, id := range c.IDs {
 			if had, ok := ids.seasons[id]; ok {
-				return fmt.Errorf("seasons[%d].ids[%d]: season %d's record %d is also in series %d", k, m, c.Season, id, had)
+				return fmt.Errorf("seasons[%d].ids[%d]: season %d's record %d is also at tvdb[%d].orders[%d].seasons[%d]", k, m, c.Season, id, had.row, had.order, had.season)
 			}
-			ids.seasons[id] = series
+			ids.seasons[id] = seasonPlace{row, j, k}
 		}
 	}
 	for n, r := range o.Episodes {
@@ -74,7 +80,7 @@ func (ids tableIDs) addOrder(tr *tableRow, j int) error {
 
 // add records that an order places record id at slot at: on the
 // official order, the record's slot and the slot's count; on another,
-// only that the order places it.
+// only that some non-official order places it.
 func (tr *tableRow) add(official bool, id int, at orderSlot) {
 	if official {
 		tr.aired[id] = at
@@ -161,9 +167,9 @@ func (t *orderTable) orderOnly(a *Anime) error {
 	return nil
 }
 
-// named holds each table row to a series some anime's tvdb_id, target or
-// order-only object names.
-func (t *orderTable) named(doc *Document) error {
+// checkNamedSeries holds each row of doc's table to a series some
+// anime's tvdb_id, target or order-only object names.
+func checkNamedSeries(doc *Document) error {
 	names := map[int]bool{}
 	for i := range doc.Anime {
 		a := &doc.Anime[i]

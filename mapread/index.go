@@ -262,8 +262,8 @@ func NewIndex(doc *Document) *Index {
 // order, runs in kind and number order, and a run with order-only objects
 // has its episodes walked in number order across them, so each record's
 // episodes are in AtTVDB's order; Decode refuses an episode naming one
-// record twice. Only such a run is walked by number, so the work is the
-// ids the file holds, never the numbers a run spans.
+// record twice. Only such a run is walked by number, so that walk's work
+// is the order-only ids the file holds, never the numbers a run spans.
 func (x *Index) addAnime(i int) {
 	a := &x.doc.Anime[i]
 	x.anime[a.AniDBID] = i
@@ -709,18 +709,22 @@ func (sr *SeriesReading) add(p Placement) {
 // AtTVDB is every AniDB episode landing on at, stated or by default, by
 // AniDB id, kind and number. Two or more is an ambiguity the caller sees.
 func (x *Index) AtTVDB(at TVDBEpisode) []Landing {
-	return landingsAt(x, x.tvdb[at.Series], at.Series, OrderSlot{at.Season, at.Episode}, func(a *Anime, r *Run) ([]Target, int) {
-		return r.targets(), a.TVDBID
-	})
+	return landingsAt(x, x.tvdb[at.Series], at.Series, OrderSlot{at.Season, at.Episode}, tvdbOf)
 }
 
 // AtTMDBTV is every AniDB episode on at, by AniDB id, kind and number; a
 // combined TMDB episode answers each of them.
 func (x *Index) AtTMDBTV(at TMDBEpisode) []Landing {
-	return landingsAt(x, x.tmdb[at.Show], at.Show, OrderSlot{at.Season, at.Episode}, func(a *Anime, r *Run) ([]TMDBTarget, int) {
-		return r.tmdbTargets(), a.TMDBTVID
-	})
+	return landingsAt(x, x.tmdb[at.Show], at.Show, OrderSlot{at.Season, at.Episode}, tmdbOf)
 }
+
+// tvdbOf is r's TVDB targets and a's series, the one a target naming
+// none is on.
+func tvdbOf(a *Anime, r *Run) (ts []Target, series int) { return r.targets(), a.TVDBID }
+
+// tmdbOf is r's TMDB TV targets and a's show, the one a target naming
+// none is on.
+func tmdbOf(a *Anime, r *Run) (ts []TMDBTarget, show int) { return r.tmdbTargets(), a.TMDBTVID }
 
 // AtTMDBTVEpisodeID is AtTMDBTV of the TMDB episode of id, nil when no
 // target gives id.
@@ -865,7 +869,7 @@ func (x *Index) Series(series int) []Span {
 	var out []Span
 	for _, i := range x.tvdb[series] {
 		a := &x.doc.Anime[i]
-		if rc, ok := reachOf(a, series, a.TVDBID, (*Run).targets); ok {
+		if rc, ok := reachOf(a, series, tvdbOf); ok {
 			out = append(out, Span{TVDBEpisode{series, rc.first.Season, rc.first.Episode}, TVDBEpisode{series, rc.last.Season, rc.last.Episode}, a.AniDBID, rc.exact})
 		}
 	}
@@ -881,7 +885,7 @@ func (x *Index) TMDBTVShow(show int) []TMDBSpan {
 	var out []TMDBSpan
 	for _, i := range x.tmdb[show] {
 		a := &x.doc.Anime[i]
-		if rc, ok := reachOf(a, show, a.TMDBTVID, (*Run).tmdbTargets); ok {
+		if rc, ok := reachOf(a, show, tmdbOf); ok {
 			out = append(out, TMDBSpan{TMDBEpisode{show, rc.first.Season, rc.first.Episode}, TMDBEpisode{show, rc.last.Season, rc.last.Episode}, a.AniDBID})
 		}
 	}
@@ -899,8 +903,8 @@ type reach struct {
 }
 
 // reachOf is where a's regular episodes land on on, whose targets list
-// gives, a's own id there being row; false for nowhere.
-func reachOf[T located](a *Anime, on, row int, list func(*Run) []T) (reach, bool) {
+// gives with their row's id; false for nowhere.
+func reachOf[T located](a *Anime, on int, list func(*Anime, *Run) ([]T, int)) (reach, bool) {
 	rc := reach{exact: true}
 	found := false
 	for j := range a.Episodes {
@@ -908,7 +912,8 @@ func reachOf[T located](a *Anime, on, row int, list func(*Run) []T) (reach, bool
 		if r.Kind != Regular {
 			continue
 		}
-		for _, t := range list(r) {
+		ts, row := list(a, r)
+		for _, t := range ts {
 			if resolved(t.own(), row) == on {
 				season, episode := t.key()
 				l := reach{first: OrderSlot{season, episode}, last: OrderSlot{season, episode + r.End - r.Start}, exact: !t.byDefault()}
@@ -926,17 +931,17 @@ func reachOf[T located](a *Anime, on, row int, list func(*Run) []T) (reach, bool
 
 // widen makes rc reach l's landings too, exact while both are.
 func (rc *reach) widen(l reach) {
-	if slotBefore(l.first, rc.first) {
+	if l.first.before(rc.first) {
 		rc.first = l.first
 	}
-	if slotBefore(rc.last, l.last) {
+	if rc.last.before(l.last) {
 		rc.last = l.last
 	}
 	rc.exact = rc.exact && l.exact
 }
 
-func slotBefore(a, b OrderSlot) bool {
-	return a.Season < b.Season || a.Season == b.Season && a.Episode < b.Episode
+func (s OrderSlot) before(t OrderSlot) bool {
+	return s.Season < t.Season || s.Season == t.Season && s.Episode < t.Episode
 }
 
 // Orders is the TVDB table's row of series, false for none or on a version
@@ -1022,13 +1027,6 @@ func (x *Index) OrderOnly(ref Ref) []TVDBRecord {
 	}
 	slices.SortFunc(out, func(p, q TVDBRecord) int { return cmp.Or(cmp.Compare(p.Series, q.Series), cmp.Compare(p.ID, q.ID)) })
 	return out
-}
-
-func appendNew(list []int, v int) []int {
-	if v <= 0 || slices.Contains(list, v) {
-		return list
-	}
-	return append(list, v)
 }
 
 func copyEntry(e *Entry) Entry {
