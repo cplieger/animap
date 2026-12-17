@@ -191,21 +191,26 @@ func TestEntryLookups(t *testing.T) {
 			}
 		})
 	}
+	film30 := film([]int{30, 31}, anidbEpisode(3, Regular, 1, 900))
 	for _, tc := range []struct {
 		name  string
 		parts []Part
 		want  Routes
 	}{
-		{"a whole series", entryOf(t, x, 1).Parts, Routes{TVDB: []int{10}}},
-		{"a whole film", entryOf(t, x, 4).Parts, Routes{TMDBMovies: []int{30, 31}}},
+		{"a whole series", entryOf(t, x, 1).Parts, Routes{TVDB: []int{10}, NoFilm: 4}},
+		{"a whole film", entryOf(t, x, 4).Parts, Routes{Films: []FilmRoute{film30}}},
 		{"an ambiguous entry", entryOf(t, x, 3).Parts, Routes{}},
-		{"specials that are two movies", entryOf(t, x, 2).Parts, Routes{TVDB: []int{10}}},
-		{"a combined part, then an anime with no count", entryOf(t, x, 5).Parts, Routes{TVDB: []int{10}}},
-		{"a special on another series", entryOf(t, x, 6).Parts, Routes{TVDB: []int{11}}},
-		{"a part landing nowhere", []Part{{AniDBID: 1, Kind: Regular, Start: 4, End: 4}}, Routes{TVDB: []int{10}}},
-		{"a part stating nothing", []Part{{AniDBID: 1, Kind: Special, Start: 2, End: 2}}, Routes{TVDB: []int{10}, TMDBMovies: []int{41}}},
-		{"a ranged part of a film", []Part{{AniDBID: 3, Kind: Regular, Start: 1, End: 1}}, Routes{TMDBMovies: []int{30, 31}}},
-		{"a combined part of a film", []Part{{AniDBID: 3, Kind: Regular, Combined: true}}, Routes{TMDBMovies: []int{30, 31}}},
+		{"specials that are two movies, and one that is none", entryOf(t, x, 2).Parts, Routes{TVDB: []int{10}, Films: []FilmRoute{
+			film([]int{40}, anidbEpisode(1, Special, 1, 201)), film([]int{41}, anidbEpisode(1, Special, 2, 202)),
+		}, NoFilm: 1}},
+		{"a combined part, then an anime with no count", entryOf(t, x, 5).Parts, Routes{TVDB: []int{10}, NoFilm: 2}},
+		{"a special on another series", entryOf(t, x, 6).Parts, Routes{TVDB: []int{11}, NoFilm: 1}},
+		{"a part landing nowhere", []Part{{AniDBID: 1, Kind: Regular, Start: 4, End: 4}}, Routes{TVDB: []int{10}, NoFilm: 1}},
+		{"a part stating nothing on TVDB", []Part{{AniDBID: 1, Kind: Special, Start: 2, End: 2}}, Routes{TVDB: []int{10}, Films: []FilmRoute{
+			film([]int{41}, anidbEpisode(1, Special, 2, 202)),
+		}}},
+		{"a ranged part of a film", []Part{{AniDBID: 3, Kind: Regular, Start: 1, End: 1}}, Routes{Films: []FilmRoute{film30}}},
+		{"a combined part of a film", []Part{{AniDBID: 3, Kind: Regular, Combined: true}}, Routes{Films: []FilmRoute{film30}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := x.Routes(Entry{Parts: tc.parts}); !reflect.DeepEqual(got, tc.want) {
@@ -437,7 +442,8 @@ func TestRoutesMixedShapes(t *testing.T) {
 }
 
 // moviesDoc is an anime whose regular episodes 1-2 and 5-6 are one movie
-// (5 and its alias 6), 3 another and 4 none, and a film sharing movie 5.
+// (5 and its alias 6), 3 another and 4 none, a film sharing movie 5, and
+// an anime whose first of two regular episodes is movie 11.
 func moviesDoc() *Document {
 	return &Document{Anime: []Anime{
 		{AniDBID: 1, Type: "TV", TVDBID: 10, Last: Last{Regular: 6}, Episodes: []Run{
@@ -448,6 +454,9 @@ func moviesDoc() *Document {
 		{AniDBID: 2, Type: "MOVIE", Last: Last{Regular: 1}, EpisodesListed: true, Episodes: []Run{
 			{Kind: Regular, Start: 1, End: 1, AniDBEpisodeIDs: []int{21}, TMDBMovies: []int{5, 8}},
 		}},
+		{AniDBID: 3, Type: "OVA", Last: Last{Regular: 2}, Episodes: []Run{
+			{Kind: Regular, Start: 1, End: 1, TMDBMovies: []int{11}},
+		}},
 	}}
 }
 
@@ -455,26 +464,53 @@ func regulars(aid, start, end int) Part {
 	return Part{AniDBID: aid, Kind: Regular, Start: start, End: end}
 }
 
-func TestRoutesTMDBMovies(t *testing.T) {
+// regs is anime aid's regular episodes ns, none with an AniDB episode id.
+func regs(aid int, ns ...int) []AniDBEpisode {
+	out := make([]AniDBEpisode, 0, len(ns))
+	for _, n := range ns {
+		out = append(out, anidbEpisode(aid, Regular, n, 0))
+	}
+	return out
+}
+
+func film(movies []int, refs ...AniDBEpisode) FilmRoute {
+	return FilmRoute{TMDBMovies: movies, Refs: refs}
+}
+
+// Routes states each film any of an entry's AniDB episodes is, with those
+// episodes, and counts the ones stating none: no agreement rule and no
+// union (design B4).
+func TestRoutesFilms(t *testing.T) {
 	x := NewIndex(moviesDoc())
+	combined := func(aid int) Part { return Part{AniDBID: aid, Kind: Regular, Combined: true} }
+	f56 := func(ns ...int) FilmRoute { return film([]int{5, 6}, regs(1, ns...)...) }
+	f58 := film([]int{5, 8}, anidbEpisode(2, Regular, 1, 21))
 	for _, tc := range []struct {
 		name  string
 		parts []Part
-		want  []int
+		want  Routes
 	}{
-		{"one list on every episode", []Part{regulars(1, 1, 2)}, []int{5, 6}},
-		{"one list on episodes of two runs", []Part{regulars(1, 1, 2), regulars(1, 5, 6)}, []int{5, 6}},
-		{"two lists", []Part{regulars(1, 2, 3)}, nil},
-		{"one episode with none", []Part{regulars(1, 3, 4)}, nil},
-		{"an episode with none first", []Part{regulars(1, 4, 5)}, nil},
-		{"only an episode with none", []Part{regulars(1, 4, 4)}, nil},
-		{"two movies, never their union", []Part{regulars(1, 1, 3)}, nil},
-		{"a whole film", []Part{{AniDBID: 2, Kind: Regular}}, []int{5, 8}},
-		{"episodes of two anime on lists sharing an id", []Part{regulars(1, 1, 1), {AniDBID: 2, Kind: Regular}}, nil},
+		{"one film on every episode", []Part{regulars(1, 1, 2)}, Routes{TVDB: []int{10}, Films: []FilmRoute{f56(1, 2)}}},
+		{"one film on episodes of two runs", []Part{regulars(1, 1, 2), regulars(1, 5, 6)}, Routes{TVDB: []int{10}, Films: []FilmRoute{f56(1, 2, 5, 6)}}},
+		{"two films", []Part{regulars(1, 2, 3)}, Routes{TVDB: []int{10}, Films: []FilmRoute{f56(2), film([]int{7}, regs(1, 3)...)}}},
+		{"a partial entry", []Part{regulars(1, 3, 4)}, Routes{TVDB: []int{10}, Films: []FilmRoute{film([]int{7}, regs(1, 3)...)}, NoFilm: 1}},
+		{"an episode with no film first", []Part{regulars(1, 4, 5)}, Routes{TVDB: []int{10}, Films: []FilmRoute{f56(5)}, NoFilm: 1}},
+		{"no film", []Part{regulars(1, 4, 4)}, Routes{TVDB: []int{10}, NoFilm: 1}},
+		{"a whole film", []Part{{AniDBID: 2, Kind: Regular}}, Routes{Films: []FilmRoute{f58}}},
+		{"films sharing an id stay two works", []Part{regulars(1, 1, 1), {AniDBID: 2, Kind: Regular}}, Routes{TVDB: []int{10}, Films: []FilmRoute{f56(1), f58}}},
+		{"a combined entry episode of a film and an uncovered episode", []Part{combined(3)}, Routes{Films: []FilmRoute{film([]int{11}, regs(3, 1)...)}, NoFilm: 1}},
+		{"two films in one combined entry episode", []Part{combined(1)}, Routes{TVDB: []int{10}, Films: []FilmRoute{f56(1, 2, 5, 6), film([]int{7}, regs(1, 3)...)}, NoFilm: 1}},
+		{"combined parts with four films", []Part{combined(1), combined(2), combined(3)}, Routes{TVDB: []int{10}, Films: []FilmRoute{
+			f56(1, 2, 5, 6), film([]int{7}, regs(1, 3)...), f58, film([]int{11}, regs(3, 1)...),
+		}, NoFilm: 2}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := x.Routes(Entry{Parts: tc.parts}).TMDBMovies; !slices.Equal(got, tc.want) {
-				t.Errorf("Routes.TMDBMovies = %v, want %v", got, tc.want)
+			e := Entry{Parts: tc.parts}
+			if got := x.Routes(e); !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("Routes = %+v, want %+v", got, tc.want)
+			}
+			if got := routesByEpisode(x, e); !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("routesByEpisode = %+v, want %+v", got, tc.want)
 			}
 		})
 	}
@@ -509,19 +545,19 @@ func TestRoutesWalk(t *testing.T) {
 		parts []Part
 		want  Routes
 	}{
-		{"gaps before, between and after runs", []Part{{AniDBID: 1, Kind: Regular}}, Routes{TVDB: []int{10, 20, 30}}},
-		{"a part inside one run, its targets in order", []Part{regulars(1, 7, 7)}, Routes{TVDB: []int{30, 10}}},
-		{"a part clipping two runs around a gap", []Part{regulars(1, 4, 6)}, Routes{TVDB: []int{10, 20, 30}}},
-		{"targets repeated across parts, each series once", []Part{regulars(1, 6, 8), regulars(1, 3, 4), regulars(1, 10, 10)}, Routes{TVDB: []int{30, 10, 20}}},
-		{"a part in a gap before a run falls back to the row's series", []Part{regulars(1, 10, 10), regulars(1, 9, 9)}, Routes{TVDB: []int{20, 10}}},
-		{"a part on a gap and a run landing nowhere", []Part{regulars(1, 11, 12), regulars(1, 10, 10)}, Routes{TVDB: []int{10, 20}}},
+		{"gaps before, between and after runs", []Part{{AniDBID: 1, Kind: Regular}}, Routes{TVDB: []int{10, 20, 30}, NoFilm: 13}},
+		{"a part inside one run, its targets in order", []Part{regulars(1, 7, 7)}, Routes{TVDB: []int{30, 10}, NoFilm: 1}},
+		{"a part clipping two runs around a gap", []Part{regulars(1, 4, 6)}, Routes{TVDB: []int{10, 20, 30}, NoFilm: 3}},
+		{"targets repeated across parts, each series once", []Part{regulars(1, 6, 8), regulars(1, 3, 4), regulars(1, 10, 10)}, Routes{TVDB: []int{30, 10, 20}, NoFilm: 6}},
+		{"a part in a gap before a run falls back to the row's series", []Part{regulars(1, 10, 10), regulars(1, 9, 9)}, Routes{TVDB: []int{20, 10}, NoFilm: 2}},
+		{"a part on a gap and a run landing nowhere", []Part{regulars(1, 11, 12), regulars(1, 10, 10)}, Routes{TVDB: []int{10, 20}, NoFilm: 3}},
 		{"a kind with no episodes names the row's series", []Part{{AniDBID: 1, Kind: Credit}}, Routes{TVDB: []int{10}}},
-		{"a movie and a gap disagree", []Part{{AniDBID: 1, Kind: Special}}, Routes{TVDB: []int{10}}},
-		{"a movie alone", []Part{{AniDBID: 1, Kind: Special, Start: 1, End: 1}}, Routes{TVDB: []int{10}, TMDBMovies: []int{50}}},
-		{"two runs stating one movie", []Part{regulars(2, 1, 2), regulars(2, 4, 4)}, Routes{TVDB: []int{40}, TMDBMovies: []int{5}}},
-		{"a gap between runs stating one movie", []Part{regulars(2, 1, 4)}, Routes{TVDB: []int{40}}},
-		{"runs stating two movies", []Part{regulars(2, 4, 5)}, Routes{}},
-		{"a combined part over every run", []Part{{AniDBID: 2, Kind: Regular, Combined: true}}, Routes{TVDB: []int{40}}},
+		{"a movie and a gap", []Part{{AniDBID: 1, Kind: Special}}, Routes{TVDB: []int{10}, Films: []FilmRoute{film([]int{50}, anidbEpisode(1, Special, 1, 0))}, NoFilm: 1}},
+		{"a movie alone", []Part{{AniDBID: 1, Kind: Special, Start: 1, End: 1}}, Routes{TVDB: []int{10}, Films: []FilmRoute{film([]int{50}, anidbEpisode(1, Special, 1, 0))}}},
+		{"two runs stating one movie", []Part{regulars(2, 1, 2), regulars(2, 4, 4)}, Routes{TVDB: []int{40}, Films: []FilmRoute{film([]int{5}, regs(2, 1, 2, 4)...)}}},
+		{"a gap between runs stating one movie", []Part{regulars(2, 1, 4)}, Routes{TVDB: []int{40}, Films: []FilmRoute{film([]int{5}, regs(2, 1, 2, 4)...)}, NoFilm: 1}},
+		{"runs stating two movies", []Part{regulars(2, 4, 5)}, Routes{Films: []FilmRoute{film([]int{5}, regs(2, 4)...), film([]int{6}, regs(2, 5)...)}}},
+		{"a combined part over every run", []Part{{AniDBID: 2, Kind: Regular, Combined: true}}, Routes{TVDB: []int{40}, Films: []FilmRoute{film([]int{5}, regs(2, 1, 2, 4)...), film([]int{6}, regs(2, 5)...)}, NoFilm: 1}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := Entry{Parts: tc.parts}

@@ -166,9 +166,6 @@ func (t *orderTable) named(doc *Document) error {
 	return nil
 }
 
-// TMDBEpisode is an episode of a TMDB TV show in TMDB's default order.
-type TMDBEpisode struct{ Show, Season, Episode int }
-
 func (e TMDBEpisode) label() string {
 	return fmt.Sprintf("TMDB TV %d S%dE%d", e.Show, e.Season, e.Episode)
 }

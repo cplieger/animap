@@ -153,10 +153,10 @@ func checkEpisode(t *testing.T, x *Index, ref Ref) {
 
 // routesByEpisode is e's Routes read one AniDB episode at a time through
 // Episode: per part, each placement's series in episode then target
-// order, else the row's TVDBID, and the movie list every episode states.
+// order, else the row's TVDBID; and each episode on the film it states, in
+// episode order, else counted in NoFilm.
 func routesByEpisode(x *Index, e Entry) Routes {
 	var r Routes
-	var lists [][]int
 	addSeries := func(s int) {
 		if s > 0 && !slices.Contains(r.TVDB, s) {
 			r.TVDB = append(r.TVDB, s)
@@ -171,7 +171,7 @@ func routesByEpisode(x *Index, e Entry) Routes {
 		for _, ep := range x.Episodes(Entry{Parts: []Part{p}}) {
 			for _, ref := range ep.Refs {
 				st, _ := x.Episode(ref.Ref)
-				lists = append(lists, st.TMDBMovies)
+				addFilm(&r, st.TMDBMovies, ref)
 				if st.TVDB == nil {
 					continue
 				}
@@ -185,10 +185,20 @@ func routesByEpisode(x *Index, e Entry) Routes {
 			addSeries(a.TVDBID)
 		}
 	}
-	if len(lists) > 0 && !slices.ContainsFunc(lists, func(l []int) bool { return !slices.Equal(l, lists[0]) }) {
-		r.TMDBMovies = slices.Clone(lists[0])
-	}
 	return r
+}
+
+func addFilm(r *Routes, movies []int, ref AniDBEpisode) {
+	if movies == nil {
+		r.NoFilm++
+		return
+	}
+	i := slices.IndexFunc(r.Films, func(f FilmRoute) bool { return slices.Equal(f.TMDBMovies, movies) })
+	if i < 0 {
+		i = len(r.Films)
+		r.Films = append(r.Films, FilmRoute{TMDBMovies: movies})
+	}
+	r.Films[i].Refs = append(r.Films[i].Refs, ref)
 }
 
 // moviesByEpisode is e's Movies read one AniDB episode at a time through
