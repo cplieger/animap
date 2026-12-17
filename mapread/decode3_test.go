@@ -1,6 +1,7 @@
 package mapread
 
 import (
+	"bytes"
 	"os"
 	"reflect"
 	"testing"
@@ -38,5 +39,45 @@ func TestDecodeVersion3Example(t *testing.T) {
 	}
 	if got := a.Episodes[1].TVDBOrderOnly; !reflect.DeepEqual(got, []OrderOnly{{EpisodeIDs: []int{9101}}}) {
 		t.Errorf("episodes[1].tvdb_order_only = %+v", got)
+	}
+}
+
+// Encode writes the decoded version 3 example back byte for byte, with no
+// slot on a record-form target, and ContentHash hashes the decoded copy as
+// the same document built with no slots, as a writer builds it.
+func TestEncodeVersion3Example(t *testing.T) {
+	b, err := os.ReadFile("testdata/example-v3.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	decode := func(t *testing.T) *Document {
+		t.Helper()
+		doc, err := Decode(bytes.NewReader(b), DefaultLimits())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return doc
+	}
+	doc := decode(t)
+	got, err := Encode(doc)
+	if err != nil || !bytes.Equal(got, b) {
+		t.Errorf("Encode(Decode(example-v3.json)) = %s, %v; want the file", got, err)
+	}
+	built := decode(t)
+	for i := range built.Anime {
+		for j := range built.Anime[i].Episodes {
+			for k, tg := range built.Anime[i].Episodes[j].targets() {
+				if tg.EpisodeIDs != nil {
+					(*built.Anime[i].Episodes[j].TVDB)[k].Season, (*built.Anime[i].Episodes[j].TVDB)[k].Episode = 0, 0
+				}
+			}
+		}
+	}
+	want, err := ContentHash(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h, err := ContentHash(built); err != nil || h != want {
+		t.Errorf("ContentHash(built) = %s, %v; want the decoded copy's %s", h, err, want)
 	}
 }

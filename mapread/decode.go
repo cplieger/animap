@@ -191,15 +191,14 @@ func (c *capReader) note(err error) error {
 	return err
 }
 
-// Decode reads one document from r, streaming it, under lim. It refuses
-// with ErrVersion a document whose first member is not a version Versions
-// lists, before reading further, and one in the earlier version 2 shape,
-// once it reads sources; and one not UTF-8 or breaking a rule the README
-// lists under "Decode rules" for its version. A version 2 document may not
-// carry a member only version 3 defines. It does not check an entry's
-// parts against its ids.anidb. Members it does not know are ignored at
-// every level, a key matching one only case-insensitively among them; a
-// key repeated in one object, case-insensitively, is invalid.
+// Decode reads one document from r, streaming it, under lim. A version
+// Versions does not list is ErrVersion before anything else is read, as is
+// the earlier version 2 shape once sources is read. It refuses a document
+// that is not UTF-8 or breaks a rule the README lists under "Decode rules"
+// for its version; it does not check an entry's parts against its
+// ids.anidb. Unknown members are ignored at every level, also one matching
+// a known key only case-insensitively; a key repeated case-insensitively in
+// one object is invalid.
 func Decode(r io.Reader, lim Limits) (*Document, error) {
 	lim = lim.orDefault()
 	cr := &capReader{r: r, left: lim.MaxDocumentBytes}
@@ -242,11 +241,9 @@ func (d *decoder) stream(what string, err error) error {
 }
 
 // documentMembers are the known top-level members after version, in the
-// order a document carries them; version 3 adds the TVDB table.
-var (
-	documentMembers   = []string{"generated_at", "sources", "attribution", "anime", "entries"}
-	documentMembersV3 = append(slices.Clone(documentMembers), keyTVDB)
-)
+// order a document carries them; version 2 has all but the last, the TVDB
+// table.
+var documentMembers = [...]string{"generated_at", "sources", "attribution", "anime", "entries", keyTVDB}
 
 const keyTVDB = "tvdb"
 
@@ -256,11 +253,11 @@ func reserved(what string) error {
 	return fmt.Errorf("%s is a version 3 member, which a version 2 document may not carry", what)
 }
 
-func (d *decoder) members3() []string {
+func (d *decoder) memberList() []string {
 	if d.v3 {
-		return documentMembersV3
+		return documentMembers[:]
 	}
-	return documentMembers
+	return documentMembers[:len(documentMembers)-1]
 }
 
 func (d *decoder) document() (*Document, error) {
@@ -290,7 +287,7 @@ func (d *decoder) document() (*Document, error) {
 // order, every other skipped; a key repeating another case-insensitively,
 // version included, is refused.
 func (d *decoder) members(doc *Document) error {
-	seen, got, list := -1, 0, d.members3()
+	seen, got, list := -1, 0, d.memberList()
 	keys := map[string]bool{foldKey("version"): true}
 	for d.dec.More() {
 		key, err := d.dec.Key()
@@ -383,7 +380,7 @@ func (d *decoder) version(doc *Document) error {
 		return d.stream("document key", err)
 	}
 	if key != "version" {
-		return fmt.Errorf("%w: the first member is %q, not version", ErrNotDocument, key)
+		return fmt.Errorf("%w: the first member is %.64q, not version", ErrNotDocument, key)
 	}
 	var raw json.RawMessage
 	if err = d.dec.Decode(&raw); err != nil {
@@ -674,7 +671,7 @@ func (w *walker) kind(what string, dst *Kind) error {
 		return err
 	}
 	if Kind(s).order() < 0 {
-		return fmt.Errorf("%s %q is not a kind", what, s)
+		return fmt.Errorf("%s %.32q is not a kind", what, s)
 	}
 	*dst = Kind(s)
 	return nil
@@ -685,7 +682,7 @@ func (w *walker) typ(what string, dst *string) error {
 		return err
 	}
 	if *dst == "" || !ValidType(*dst) {
-		return fmt.Errorf("%s %q is not a type", what, *dst)
+		return fmt.Errorf("%s %.32q is not a type", what, *dst)
 	}
 	return nil
 }
@@ -826,7 +823,7 @@ func targetSpans(what string, r *Run) error {
 			case t.EpisodeIDs != nil && len(t.EpisodeIDs) != span:
 				return fmt.Errorf("%s.tvdb[%d] has %d TVDB episode ids for %d episodes", what, j, len(t.EpisodeIDs), span)
 			case t.Episode+span-1 > maxNumber:
-				return fmt.Errorf("%s.tvdb lands episode %d on target episode %d, above %d", what, r.End, t.Episode+span-1, maxNumber)
+				return fmt.Errorf("%s.tvdb[%d] lands episode %d on target episode %d, above %d", what, j, r.End, t.Episode+span-1, maxNumber)
 			}
 		}
 	}
@@ -836,7 +833,7 @@ func targetSpans(what string, r *Run) error {
 			case len(t.EpisodeIDs) != span:
 				return fmt.Errorf("%s.tmdb_tv[%d] has %d TMDB episode ids for %d episodes", what, j, len(t.EpisodeIDs), span)
 			case t.Episode+span-1 > maxNumber:
-				return fmt.Errorf("%s.tmdb_tv lands episode %d on target episode %d, above %d", what, r.End, t.Episode+span-1, maxNumber)
+				return fmt.Errorf("%s.tmdb_tv[%d] lands episode %d on target episode %d, above %d", what, j, r.End, t.Episode+span-1, maxNumber)
 			}
 		}
 	}
@@ -1130,7 +1127,7 @@ func (w *walker) attribution(a *Attribution) error {
 	case err != nil:
 		return err
 	case a.License != "ODbL-1.0" || a.ContentsLicense != "DbCL-1.0":
-		return fmt.Errorf("attribution licenses are %q and %q, want ODbL-1.0 and DbCL-1.0", a.License, a.ContentsLicense)
+		return fmt.Errorf("attribution licenses are %.32q and %.32q, want ODbL-1.0 and DbCL-1.0", a.License, a.ContentsLicense)
 	}
 	return nil
 }

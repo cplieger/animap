@@ -186,7 +186,7 @@ func checkSeriesRow(s *SeriesOrders) error {
 		return nil
 	}
 	if s.Orders[0].Type != Official {
-		return fmt.Errorf("orders[0] is %q, not the official order", s.Orders[0].Type)
+		return fmt.Errorf("orders[0] is %.32q, not the official order", s.Orders[0].Type)
 	}
 	aired, err := airedIDs(&s.Orders[0])
 	if err != nil {
@@ -197,7 +197,7 @@ func checkSeriesRow(s *SeriesOrders) error {
 		o := &s.Orders[i]
 		switch {
 		case types[o.Type]:
-			return fmt.Errorf("orders[%d]: type %q appears twice", i, o.Type)
+			return fmt.Errorf("orders[%d]: type %.32q appears twice", i, o.Type)
 		case ids[o.ID]:
 			return fmt.Errorf("orders[%d]: type id %d appears twice", i, o.ID)
 		case i > 1 && o.ID < s.Orders[i-1].ID:
@@ -205,7 +205,7 @@ func checkSeriesRow(s *SeriesOrders) error {
 		}
 		types[o.Type], ids[o.ID] = true, true
 		if err := checkOrder(o, aired); err != nil {
-			return fmt.Errorf("orders[%d] (%s): %w", i, o.Type, err)
+			return fmt.Errorf("orders[%d] (%.32q): %w", i, o.Type, err)
 		}
 	}
 	return nil
@@ -268,9 +268,9 @@ func checkRecords(o *Order, aired map[int]bool) error {
 	return nil
 }
 
-// checkSeasons holds the seasons ascending and each count to the
-// placements the order's runs make in that season, every placed season
-// listed.
+// checkSeasons holds the seasons ascending, each count to the placements
+// the order's runs make in that season, every placed season listed, and a
+// season with no placements to its season records.
 func checkSeasons(o *Order) error {
 	placed := map[int]int{}
 	for _, r := range o.Episodes {
@@ -282,6 +282,8 @@ func checkSeasons(o *Order) error {
 			return fmt.Errorf("seasons[%d]: season %d is not after %d", i, c.Season, o.Seasons[i-1].Season)
 		case c.Episodes != placed[c.Season]:
 			return fmt.Errorf("seasons[%d]: season %d counts %d episodes, its runs place %d", i, c.Season, c.Episodes, placed[c.Season])
+		case c.Episodes == 0 && c.IDs == nil:
+			return fmt.Errorf("seasons[%d]: season %d has no placements and no ids", i, c.Season)
 		}
 		delete(placed, c.Season)
 	}

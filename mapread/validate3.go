@@ -1,19 +1,19 @@
 package mapread
 
 import (
-	"cmp"
 	"fmt"
+	"iter"
 )
 
-// orderTable is a version 3 document's TVDB table as the validator and
-// the index read it.
+// orderTable is a version 3 document's TVDB table, read for the checks
+// that join a run to it.
 type orderTable struct {
 	rows map[int]*tableRow
 }
 
-// tableRow is one row's facts: each record's slot in the official order
-// and how many records each official slot holds, and the records only a
-// non-official order places.
+// tableRow is one row's facts: each record's slot in the official order,
+// how many records each official slot holds, and every record a
+// non-official order places, aired ones included.
 type tableRow struct {
 	row    *SeriesOrders
 	aired  map[int]orderSlot
@@ -38,7 +38,7 @@ func newOrderTable(rows []SeriesOrders) (*orderTable, error) {
 			for _, c := range o.Seasons {
 				for _, id := range c.IDs {
 					if had, ok := seasonIDs[id]; ok {
-						return nil, invalid(keyTVDB, i, "season record %d is also in series %d", id, had)
+						return nil, invalid(keyTVDB, i, "orders[%d]: season %d's record %d is also in series %d", j, c.Season, id, had)
 					}
 					seasonIDs[id] = s.Series
 				}
@@ -118,23 +118,15 @@ func (t *orderTable) fill(tg *Target, series int) error {
 	return nil
 }
 
-// orderOnly holds a's order-only records to the table: each on a live row
-// of its series, in a non-official order and not in the official one; the
-// objects sorted by series, then first id.
+// orderOnly holds a's order-only records, whose runs validateRuns already
+// checked, to the table: each on a live row of its series, in a
+// non-official order and not in the official one.
 func (t *orderTable) orderOnly(a *Anime) error {
 	for i := range a.Episodes {
 		r := &a.Episodes[i]
 		for j, o := range r.TVDBOrderOnly {
 			series := resolved(o.Series, a.TVDBID)
 			at := fmt.Sprintf("episodes[%d].tvdb_order_only[%d]", i, j)
-			switch {
-			case series == 0:
-				return fmt.Errorf("%s names no series on a row with no tvdb_id", at)
-			case o.Series > 0 && o.Series == a.TVDBID:
-				return fmt.Errorf("%s names series %d, the row's tvdb_id", at, o.Series)
-			case j > 0 && !orderOnlyBefore(r.TVDBOrderOnly[j-1], o, a.TVDBID):
-				return fmt.Errorf("%s is not after the object before it", at)
-			}
 			row := t.live(series)
 			if row == nil {
 				return fmt.Errorf("%s names series %d, which has no live row in tvdb", at, series)
@@ -147,10 +139,6 @@ func (t *orderTable) orderOnly(a *Anime) error {
 		}
 	}
 	return nil
-}
-
-func orderOnlyBefore(a, b OrderOnly, row int) bool {
-	return cmp.Or(cmp.Compare(resolved(a.Series, row), resolved(b.Series, row)), cmp.Compare(a.EpisodeIDs[0], b.EpisodeIDs[0])) < 0
 }
 
 // named holds each table row to a series some anime's tvdb_id, target or
@@ -178,47 +166,42 @@ func (t *orderTable) named(doc *Document) error {
 	return nil
 }
 
-// runTMDB holds a run's tmdb_tv to its row on show row: ascending by
-// show, season and episode, each once; a show member names a show other
-// than row's; and a target with no show needs the row's show.
-func runTMDB(row int, tmdb *[]TMDBTarget) error {
-	if tmdb == nil {
-		return nil
-	}
-	for j, t := range *tmdb {
-		switch {
-		case t.Show == 0 && row == 0:
-			return fmt.Errorf("tmdb_tv[%d] names no show on a row with no tmdb_tv_id", j)
-		case t.Show > 0 && t.Show == row:
-			return fmt.Errorf("tmdb_tv[%d] names show %d, the row's tmdb_tv_id", j, t.Show)
-		case j > 0 && !tmdbBefore((*tmdb)[j-1], t, row):
-			return fmt.Errorf("tmdb_tv[%d] is not after the target before it", j)
-		}
-	}
-	return nil
-}
-
-func tmdbBefore(a, b TMDBTarget, row int) bool {
-	return cmp.Or(cmp.Compare(a.on(row), b.on(row)), cmp.Compare(a.Season, b.Season), cmp.Compare(a.Episode, b.Episode)) < 0
-}
-
 // TMDBEpisode is an episode of a TMDB TV show in TMDB's default order.
 type TMDBEpisode struct{ Show, Season, Episode int }
 
-// tmdbIDs holds a document to one id per TMDB TV episode and one TMDB TV
-// episode per id; several AniDB episodes may name the same pair.
-type tmdbIDs struct {
-	byEpisode map[TMDBEpisode]int
-	byID      map[int]TMDBEpisode
+func (e TMDBEpisode) label() string {
+	return fmt.Sprintf("TMDB TV %d S%dE%d", e.Show, e.Season, e.Episode)
 }
 
-func (m *tmdbIDs) add(a *Anime) error {
-	for ep, id := range tmdbEpisodeIDs(a) {
+func (e TVDBEpisode) label() string {
+	return fmt.Sprintf("TVDB %d S%dE%d", e.Series, e.Season, e.Episode)
+}
+
+type episodeKey interface {
+	comparable
+	label() string
+}
+
+// bijection holds a document to one id per episode and one episode per
+// id, so a lookup by id finds one episode; several AniDB episodes may name
+// the same pair. service names the ids in a refusal.
+type bijection[E episodeKey] struct {
+	byEpisode map[E]int
+	byID      map[int]E
+	service   string
+}
+
+func newBijection[E episodeKey](service string) bijection[E] {
+	return bijection[E]{map[E]int{}, map[int]E{}, service}
+}
+
+func (m bijection[E]) add(ids iter.Seq2[E, int]) error {
+	for ep, id := range ids {
 		if had, ok := m.byEpisode[ep]; ok && had != id {
-			return fmt.Errorf("TMDB TV %d S%dE%d has the episode ids %d and %d", ep.Show, ep.Season, ep.Episode, had, id)
+			return fmt.Errorf("%s has the episode ids %d and %d", ep.label(), had, id)
 		}
 		if had, ok := m.byID[id]; ok && had != ep {
-			return fmt.Errorf("TMDB episode id %d names %d S%dE%d and %d S%dE%d", id, had.Show, had.Season, had.Episode, ep.Show, ep.Season, ep.Episode)
+			return fmt.Errorf("%s episode id %d names %s and %s", m.service, id, had.label(), ep.label())
 		}
 		m.byEpisode[ep], m.byID[id] = id, ep
 	}
