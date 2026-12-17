@@ -811,6 +811,9 @@ func TestLookupsReturnCopies(t *testing.T) {
 	ep.TVDB.Placements[0].Series = 99
 	m := x.Movies(entryOf(t, x, 2))
 	m[0][0] = 99
+	routes := x.Routes(entryOf(t, x, 2))
+	routes.Films[0].TMDBMovies[0] = 99
+	routes.Films[0].Refs[0].Number = 99
 	if e2, _ := x.Entry(1); !reflect.DeepEqual(e2, sample().Entries[0]) {
 		t.Errorf("Entry(1) after editing a result = %+v", e2)
 	}
@@ -822,5 +825,8 @@ func TestLookupsReturnCopies(t *testing.T) {
 	}
 	if got := x.Movies(entryOf(t, x, 2)); !reflect.DeepEqual(got, [][]int{{40}, {41}}) {
 		t.Errorf("Movies(AniList 2) after editing a result = %v", got)
+	}
+	if got, want := x.Routes(entryOf(t, x, 2)), NewIndex(sample()).Routes(entryOf(t, x, 2)); !reflect.DeepEqual(got, want) {
+		t.Errorf("Routes(AniList 2) after editing a result = %+v, want %+v", got, want)
 	}
 }

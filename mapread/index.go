@@ -258,8 +258,9 @@ func NewIndex(doc *Document) *Index {
 // addAnime indexes row i under its id, each series and show it may land
 // on, each TVDB and TMDB episode id its targets give, each order-only
 // record's episodes and each movie its runs state. Rows come in AniDB id
-// order and runs in kind and number order, so each record's episodes are
-// in AtTVDB's order.
+// order, runs in kind and number order, and each run's episodes are walked
+// in number order across its objects, so each record's episodes are in
+// AtTVDB's order; Decode refuses an episode naming one record twice.
 func (x *Index) addAnime(i int) {
 	a := &x.doc.Anime[i]
 	x.anime[a.AniDBID] = i
@@ -269,16 +270,17 @@ func (x *Index) addAnime(i int) {
 	for _, s := range a.TMDBTVShows() {
 		x.tmdb[s] = append(x.tmdb[s], i)
 	}
-	for ep, id := range tvdbEpisodeIDs(a) {
-		x.tvdbIDs[id] = ep
+	for g := range tvdbEpisodeIDs(a) {
+		x.tvdbIDs[g.id] = g.ep
 	}
-	for ep, id := range tmdbEpisodeIDs(a) {
-		x.tmdbIDs[id] = ep
+	for g := range tmdbEpisodeIDs(a) {
+		x.tmdbIDs[g.id] = g.ep
 	}
 	for j := range a.Episodes {
 		r := &a.Episodes[j]
-		for _, o := range r.TVDBOrderOnly {
-			for off, id := range o.EpisodeIDs {
+		for off := range r.End - r.Start + 1 {
+			for _, o := range r.TVDBOrderOnly {
+				id := o.EpisodeIDs[off]
 				x.orderOnly[id] = append(x.orderOnly[id], Landing{AniDBEpisode: episodeAt(a.AniDBID, r, off), OrderOnly: true})
 			}
 		}
@@ -335,7 +337,7 @@ func (x *Index) Episode(ref Ref) (Episode, bool) {
 		return Episode{}, false
 	}
 	ep := Episode{TVDB: tvdbStatement(a, r, ref.Number)}
-	if x.doc.Version == 3 {
+	if x.doc.Version == version3 {
 		ep.TMDBTV = tmdbStatement(a, r, ref.Number)
 	}
 	switch {
@@ -746,8 +748,8 @@ func episodeAt(aid int, r *Run, off int) AniDBEpisode {
 // AtTVDBEpisodeID is every AniDB episode on the TVDB record id: for a
 // record a target names, AtTVDB of its official slot, whether or not each
 // placement there holds the id; for one only order-only records name, the
-// episodes that are it, OrderOnly; nil for any other id. A reader holding a
-// TVDB episode by id, in whatever order its series is numbered, starts here.
+// episodes that are it, OrderOnly, sorted as AtTVDB; nil for any other id.
+// A reader holding a TVDB episode by id, in any order, starts here.
 func (x *Index) AtTVDBEpisodeID(id int) []Landing {
 	if ep, ok := x.tvdbIDs[id]; ok {
 		return x.AtTVDB(ep)
@@ -755,13 +757,20 @@ func (x *Index) AtTVDBEpisodeID(id int) []Landing {
 	return slices.Clone(x.orderOnly[id])
 }
 
+// givenID is an episode id that target j of run i gives, with its episode.
+type givenID[E any] struct {
+	ep   E
+	id   int
+	i, j int
+}
+
 // tvdbEpisodeIDs yields each TVDB episode a's targets give an id, with it.
-func tvdbEpisodeIDs(a *Anime) iter.Seq2[TVDBEpisode, int] {
-	return func(yield func(TVDBEpisode, int) bool) {
+func tvdbEpisodeIDs(a *Anime) iter.Seq[givenID[TVDBEpisode]] {
+	return func(yield func(givenID[TVDBEpisode]) bool) {
 		for i := range a.Episodes {
-			for _, t := range a.Episodes[i].targets() {
+			for j, t := range a.Episodes[i].targets() {
 				for off, id := range t.EpisodeIDs {
-					if !yield(TVDBEpisode{t.on(a.TVDBID), t.Season, t.Episode + off}, id) {
+					if !yield(givenID[TVDBEpisode]{TVDBEpisode{t.on(a.TVDBID), t.Season, t.Episode + off}, id, i, j}) {
 						return
 					}
 				}
@@ -779,12 +788,12 @@ func (r *Run) targets() []Target {
 }
 
 // tmdbEpisodeIDs yields each TMDB TV episode a's targets name, with its id.
-func tmdbEpisodeIDs(a *Anime) iter.Seq2[TMDBEpisode, int] {
-	return func(yield func(TMDBEpisode, int) bool) {
+func tmdbEpisodeIDs(a *Anime) iter.Seq[givenID[TMDBEpisode]] {
+	return func(yield func(givenID[TMDBEpisode]) bool) {
 		for i := range a.Episodes {
-			for _, t := range a.Episodes[i].tmdbTargets() {
+			for j, t := range a.Episodes[i].tmdbTargets() {
 				for off, id := range t.EpisodeIDs {
-					if !yield(TMDBEpisode{t.on(a.TMDBTVID), t.Season, t.Episode + off}, id) {
+					if !yield(givenID[TMDBEpisode]{TMDBEpisode{t.on(a.TMDBTVID), t.Season, t.Episode + off}, id, i, j}) {
 						return
 					}
 				}
@@ -974,7 +983,7 @@ func (x *Index) OrderOnly(ref Ref) []TVDBRecord {
 		out = append(out, TVDBRecord{resolved(o.Series, a.TVDBID), o.EpisodeIDs[ref.Number-r.Start]})
 	}
 	slices.SortFunc(out, func(p, q TVDBRecord) int { return cmp.Or(cmp.Compare(p.Series, q.Series), cmp.Compare(p.ID, q.ID)) })
-	return slices.Compact(out)
+	return out
 }
 
 func appendNew(list []int, v int) []int {

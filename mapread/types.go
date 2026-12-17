@@ -6,10 +6,14 @@ import "slices"
 // lists every one. A program writing a Document sets Document.Version to the
 // version it writes: Version is no write default. A member added within a
 // version is additive, and Decode ignores members it does not know.
-const Version = 3
+const Version = version3
+
+// version3 is the format version that adds the TMDB TV members, the TVDB
+// table and record-form targets; every gate on their rules compares with it.
+const version3 = 3
 
 // versions is every version Decode reads, each under its own rules.
-var versions = [...]int{2, Version}
+var versions = [...]int{2, version3}
 
 // Versions returns every version Decode reads, ascending, a new slice on
 // each call.

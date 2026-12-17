@@ -69,8 +69,35 @@ func TestEpisodeTMDBTV(t *testing.T) {
 			}
 		})
 	}
+	uncovered := example3Index(t, `"last":{"regular":1},"episodes":[`+ex3Run200+`]`, `"last":{"regular":2},"episodes":[`+ex3Run200+`]`)
+	if ep, ok := uncovered.Episode(Ref{AniDB: 200, Kind: Regular, Number: 2}); !ok || !reflect.DeepEqual(ep.TMDBTV, &TMDBStatement{State: Unstated}) {
+		t.Errorf("Episode of an uncovered episode on a row with no tmdb_tv_id = %+v, %t; want Unstated", ep.TMDBTV, ok)
+	}
 	if ep, ok := NewIndex(sample()).Episode(Ref{AniDB: 1, Kind: Regular, Number: 1}); !ok || ep.TMDBTV != nil {
 		t.Errorf("Episode on a version 2 index = %+v, %t; want no TMDB TV statement", ep.TMDBTV, ok)
+	}
+}
+
+// TMDBTVShow answers each anime on a show by its first episode there, then
+// AniDB id, whatever the row order.
+func TestTMDBTVShowOrder(t *testing.T) {
+	for _, tc := range []struct {
+		name, target string
+		want         []TMDBSpan
+	}{
+		{"an anime starting earlier on the show comes first", `{"show":800,"season":0,"episode":5,"episode_ids":[60005]}`, []TMDBSpan{
+			{TMDBEpisode{800, 0, 5}, TMDBEpisode{800, 0, 5}, 200}, {TMDBEpisode{800, 1, 1}, TMDBEpisode{800, 1, 3}, 100},
+		}},
+		{"two anime starting on one episode come by AniDB id", `{"show":800,"season":1,"episode":1,"episode_ids":[50001]}`, []TMDBSpan{
+			{TMDBEpisode{800, 1, 1}, TMDBEpisode{800, 1, 3}, 100}, {TMDBEpisode{800, 1, 1}, TMDBEpisode{800, 1, 1}, 200},
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			x := example3Index(t, ex3Run200, `{"kind":"regular","start":1,"end":1,"tvdb":[{"season":1,"episode":1}],"tmdb_tv":[`+tc.target+`]}`)
+			if got := x.TMDBTVShow(800); !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("TMDBTVShow(800) = %+v, want %+v", got, tc.want)
+			}
+		})
 	}
 }
 
@@ -197,6 +224,12 @@ func TestVersion3LookupsReturnCopies(t *testing.T) {
 	}
 	if got := x.AtTVDBEpisodeID(9101); got[0].Number != 2 {
 		t.Errorf("AtTVDBEpisodeID(9101) after editing a result = %+v", got)
+	}
+	if got := x.OrderOnly(Ref{AniDB: 100, Kind: Regular, Number: 2}); !reflect.DeepEqual(got, []TVDBRecord{{500, 9101}}) {
+		t.Errorf("OrderOnly(regular 2) after editing a result = %+v", got)
+	}
+	if got := x.InOrder(500, "dvd", 9001); !reflect.DeepEqual(got, []OrderSlot{{1, 1}}) {
+		t.Errorf("InOrder(dvd, 9001) after editing a result = %+v", got)
 	}
 }
 

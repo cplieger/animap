@@ -192,8 +192,8 @@ func (c *capReader) note(err error) error {
 }
 
 // Decode reads one document from r, streaming it, under lim. A version
-// Versions does not list is ErrVersion before anything else is read, as is
-// the earlier version 2 shape once sources is read. It refuses a document
+// Versions does not list is ErrVersion before any other member is decoded,
+// as is the earlier version 2 shape once sources is decoded. It refuses a document
 // that is not UTF-8 or breaks a rule the README lists under "Decode rules"
 // for its version; it does not check an entry's parts against its
 // ids.anidb. Unknown members are ignored at every level, also one matching
@@ -395,7 +395,7 @@ func (d *decoder) version(doc *Document) error {
 	case !slices.Contains(versions[:], v):
 		return &VersionError{Found: v}
 	}
-	doc.Version, d.v3 = v, v == Version
+	doc.Version, d.v3 = v, v == version3
 	return nil
 }
 
@@ -813,8 +813,9 @@ func (w *walker) run(what string, r *Run) error {
 // episode id per episode when it has them, and its last landing, which
 // the lookups compute as its episode plus the span, at most maxNumber; one
 // TMDB episode id per episode, and its last landing the same; and one TVDB
-// record per episode in each order-only object. A record-form target's
-// landings are checked against the TVDB table once Decode fills them.
+// record per episode in each order-only object, an episode naming a record
+// once. A record-form target's landings are checked against the TVDB table
+// once Decode fills them.
 func targetSpans(what string, r *Run) error {
 	span := r.End - r.Start + 1
 	if r.TVDB != nil {
@@ -840,6 +841,13 @@ func targetSpans(what string, r *Run) error {
 	for j, o := range r.TVDBOrderOnly {
 		if len(o.EpisodeIDs) != span {
 			return fmt.Errorf("%s.tvdb_order_only[%d] has %d TVDB records for %d episodes", what, j, len(o.EpisodeIDs), span)
+		}
+		for off, id := range o.EpisodeIDs {
+			for k := range j {
+				if r.TVDBOrderOnly[k].EpisodeIDs[off] == id {
+					return fmt.Errorf("%s.tvdb_order_only[%d] names record %d for episode %d, as tvdb_order_only[%d] does", what, j, id, r.Start+off, k)
+				}
+			}
 		}
 	}
 	return nil

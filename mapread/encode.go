@@ -7,9 +7,10 @@ import (
 	"errors"
 )
 
-// Encode returns doc's canonical encoding: minified, with no HTML escaping,
-// no trailing newline, the members in declared order, and on version 3 each
-// target with EpisodeIDs in record form. It does not validate; Decode does.
+// Encode returns doc's canonical encoding, doc being non-nil: minified,
+// with no HTML escaping, no trailing newline, the members in declared order,
+// and on version 3 each target with EpisodeIDs in record form. It does not
+// validate; Decode does.
 // A document Decode read may hold an anime row or an ids object filled only
 // by members this package does not know, which Encode writes empty and
 // Decode then refuses.
@@ -22,7 +23,7 @@ func Encode(doc *Document) ([]byte, error) {
 // each target with EpisodeIDs in record form.
 func marshal(v any, version int, opts ...jsonv2.Options) ([]byte, error) {
 	all := append([]jsonv2.Options{json.DefaultOptionsV1()}, opts...)
-	if version == 3 {
+	if version == version3 {
 		all = append(all, jsonv2.WithMarshalers(recordForm))
 	}
 	return jsonv2.Marshal(v, all...)

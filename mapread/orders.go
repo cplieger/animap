@@ -214,10 +214,10 @@ func checkSeriesRow(s *SeriesOrders) error {
 // airedIDs is the set of records the official order places, each once.
 func airedIDs(o *Order) (map[int]bool, error) {
 	ids := map[int]bool{}
-	for _, r := range o.Episodes {
+	for j, r := range o.Episodes {
 		for _, id := range r.EpisodeIDs {
 			if ids[id] {
-				return nil, fmt.Errorf("record %d sits twice in the official order", id)
+				return nil, fmt.Errorf("episodes[%d]: record %d sits twice in the official order", j, id)
 			}
 			ids[id] = true
 		}

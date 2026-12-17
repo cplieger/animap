@@ -586,6 +586,27 @@ func TestDecodeIgnoresUnknownMembers(t *testing.T) {
 	}
 }
 
+// A refusal of a TVDB episode id names the run and target that break the
+// rule.
+func TestDecodeIDRefusalsNameTheTarget(t *testing.T) {
+	good := encodeSample(t)
+	for _, tc := range []struct{ name, old, new, says string }{
+		{"one TVDB episode with two ids", `"tvdb":[{"season":0,"episode":5}]`, `"tvdb":[{"season":0,"episode":5,"episode_ids":[7006]}]`,
+			"anime[0]: episodes[8].tvdb[0]: TVDB 10 S0E5 has the episode ids 7005 and 7006"},
+		{"one TVDB episode id on two TVDB episodes", `{"season":1,"episode":3}`, `{"season":1,"episode":3,"episode_ids":[7002]}`,
+			"anime[0]: episodes[1].tvdb[0]: TVDB episode id 7002 names TVDB 10 S1E2 and TVDB 10 S1E3"},
+		{"one TVDB episode id on two rows' episodes", `"tvdb":[{"season":2,"episode":1,"default":true}]`, `"tvdb":[{"season":2,"episode":1,"episode_ids":[7001,7010],"default":true}]`,
+			"anime[1]: episodes[0].tvdb[0]: TVDB episode id 7001 names TVDB 10 S1E1 and TVDB 10 S2E1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			doc, err := Decode(strings.NewReader(strings.Replace(good, tc.old, tc.new, 1)), DefaultLimits())
+			if !errors.Is(err, ErrInvalid) || doc != nil || !strings.Contains(err.Error(), tc.says) {
+				t.Errorf("Decode = %v, %v; want ErrInvalid saying %q", doc, err, tc.says)
+			}
+		})
+	}
+}
+
 // A version 2 document may not carry a member only version 3 defines: one
 // that does is not a version 2 document, and each is refused at its path.
 func TestDecodeRefusesVersion3Members(t *testing.T) {

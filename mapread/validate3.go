@@ -35,18 +35,18 @@ func newOrderTable(rows []SeriesOrders) (*orderTable, error) {
 		tr := &tableRow{row: s, aired: map[int]orderSlot{}, held: map[orderSlot]int{}, others: map[int]bool{}}
 		for j := range s.Orders {
 			o := &s.Orders[j]
-			for _, c := range o.Seasons {
+			for k, c := range o.Seasons {
 				for _, id := range c.IDs {
 					if had, ok := seasonIDs[id]; ok {
-						return nil, invalid(keyTVDB, i, "orders[%d]: season %d's record %d is also in series %d", j, c.Season, id, had)
+						return nil, invalid(keyTVDB, i, "orders[%d].seasons[%d]: season %d's record %d is also in series %d", j, k, c.Season, id, had)
 					}
 					seasonIDs[id] = s.Series
 				}
 			}
-			for _, r := range o.Episodes {
+			for n, r := range o.Episodes {
 				for k, id := range r.EpisodeIDs {
 					if had, ok := recordRow[id]; ok && had != s.Series {
-						return nil, invalid(keyTVDB, i, "record %d is also in series %d", id, had)
+						return nil, invalid(keyTVDB, i, "orders[%d].episodes[%d]: record %d is also in series %d", j, n, id, had)
 					}
 					recordRow[id] = s.Series
 					at := orderSlot{r.Season, r.Episode + k}
@@ -181,26 +181,27 @@ type episodeKey interface {
 
 // bijection holds a document to one id per episode and one episode per
 // id, so a lookup by id finds one episode; several AniDB episodes may name
-// the same pair. service names the ids in a refusal.
+// the same pair. A refusal names the run member and the service of the ids.
 type bijection[E episodeKey] struct {
 	byEpisode map[E]int
 	byID      map[int]E
+	member    string
 	service   string
 }
 
-func newBijection[E episodeKey](service string) bijection[E] {
-	return bijection[E]{map[E]int{}, map[int]E{}, service}
+func newBijection[E episodeKey](member, service string) bijection[E] {
+	return bijection[E]{map[E]int{}, map[int]E{}, member, service}
 }
 
-func (m bijection[E]) add(ids iter.Seq2[E, int]) error {
-	for ep, id := range ids {
-		if had, ok := m.byEpisode[ep]; ok && had != id {
-			return fmt.Errorf("%s has the episode ids %d and %d", ep.label(), had, id)
+func (m bijection[E]) add(ids iter.Seq[givenID[E]]) error {
+	for g := range ids {
+		if had, ok := m.byEpisode[g.ep]; ok && had != g.id {
+			return fmt.Errorf("episodes[%d].%s[%d]: %s has the episode ids %d and %d", g.i, m.member, g.j, g.ep.label(), had, g.id)
 		}
-		if had, ok := m.byID[id]; ok && had != ep {
-			return fmt.Errorf("%s episode id %d names %s and %s", m.service, id, had.label(), ep.label())
+		if had, ok := m.byID[g.id]; ok && had != g.ep {
+			return fmt.Errorf("episodes[%d].%s[%d]: %s episode id %d names %s and %s", g.i, m.member, g.j, m.service, g.id, had.label(), g.ep.label())
 		}
-		m.byEpisode[ep], m.byID[id] = id, ep
+		m.byEpisode[g.ep], m.byID[g.id] = g.id, g.ep
 	}
 	return nil
 }

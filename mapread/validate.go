@@ -15,14 +15,14 @@ import (
 // series the anime name.
 func validate(doc *Document, lim Limits) error {
 	var table *orderTable
-	if doc.Version == Version {
+	if doc.Version == version3 {
 		var err error
 		if table, err = newOrderTable(doc.TVDB); err != nil {
 			return err
 		}
 	}
 	byID := make(map[int]*Anime, len(doc.Anime))
-	tvdb, tmdb := newBijection[TVDBEpisode]("TVDB"), newBijection[TMDBEpisode]("TMDB")
+	tvdb, tmdb := newBijection[TVDBEpisode](keyTVDB, "TVDB"), newBijection[TMDBEpisode]("tmdb_tv", "TMDB")
 	movies := 0
 	for i := range doc.Anime {
 		a := &doc.Anime[i]

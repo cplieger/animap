@@ -151,3 +151,23 @@ func TestTVDBSeries(t *testing.T) {
 		})
 	}
 }
+
+func TestTMDBTVShows(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		a    Anime
+		want []int
+	}{
+		{"the row's show first, then each other in run order, once", Anime{TMDBTVID: 800, Episodes: []Run{
+			{TMDBTV: &[]TMDBTarget{{Show: 30}}}, {TMDBTV: &[]TMDBTarget{{}, {Show: 20}, {Show: 30}}}, {TMDBMovies: []int{5}},
+		}}, []int{800, 30, 20}},
+		{"a row on no show of its own", Anime{Episodes: []Run{{TMDBTV: &[]TMDBTarget{{Show: 20}, {Show: 40}}}}}, []int{20, 40}},
+		{"a row on no show", Anime{Episodes: []Run{{TMDBTV: &[]TMDBTarget{}}, {TMDBMovies: []int{5}}}}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := tc.a.TMDBTVShows(); !slices.Equal(got, tc.want) {
+				t.Errorf("TMDBTVShows() = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
