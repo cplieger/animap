@@ -1,5 +1,5 @@
-github.com/cplieger/go/filesafe v1.3.0-dev.11 h1:AChfV1l8WyR2BNPEI5oL8pi+NFX32xDQ2d8k1dQJD5s=
-github.com/cplieger/go/filesafe v1.3.0-dev.11/go.mod h1:mBUmKnS8ppoHjE3nfEz2GW7AGfbzG0j9dombWfLbaZU=
+github.com/cplieger/go/filesafe v1.3.0-dev.13 h1:X+EKayhNZJ8KEuxAXr9+Ie+MsZD84FwJGEZnfD2BMGU=
+github.com/cplieger/go/filesafe v1.3.0-dev.13/go.mod h1:mBUmKnS8ppoHjE3nfEz2GW7AGfbzG0j9dombWfLbaZU=
 github.com/cplieger/go/httpclient/v2 v2.0.0-dev.18 h1:TwRGsZy8Aihwg55VlcrCUjGr8SqCKPXCF/OAJrcgF0E=
 github.com/cplieger/go/httpclient/v2 v2.0.0-dev.18/go.mod h1:4ODeKfJS8cS76rgyLiLGkJkVsupSaQzcR0MW5RYg+Ys=
 github.com/cplieger/go/jsonx v1.1.1 h1:F6JKO8H24oyprumP1gdSIGmYz+6hD0nw2ev8FuuFWc4=
