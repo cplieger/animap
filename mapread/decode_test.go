@@ -69,7 +69,7 @@ func TestDecodeRefuses(t *testing.T) {
 		want           error
 	}{
 		{"version 1", `"version":2`, `"version":1`, ErrVersion},
-		{"version 3", `"version":2`, `"version":3`, ErrVersion},
+		{"version 4", `"version":2`, `"version":4`, ErrVersion},
 		{"version not first", `{"version":2,"generated_at":"2026-10-05T00:00:00Z",`, `{"generated_at":"2026-10-05T00:00:00Z","version":2,`, ErrNotDocument},
 		{"a member before version", `{"version":2,`, `{"x":3,"version":2,`, ErrNotDocument},
 		{"an integer member in version's place", `{"version":2,`, `{"x":3,`, ErrNotDocument},
@@ -223,7 +223,7 @@ func TestDecodeRefuses(t *testing.T) {
 }
 
 func TestDecodeReportsTheVersion(t *testing.T) {
-	for _, v := range []int{1, 3, 4, -1, math.MinInt, math.MaxInt} {
+	for _, v := range []int{0, 1, 4, -1, math.MinInt, math.MaxInt} {
 		_, err := Decode(strings.NewReader(`{"version":`+strconv.Itoa(v)+`,"records":[]}`), DefaultLimits())
 		if got, ok := errors.AsType[*VersionError](err); !ok || got.Found != v || !errors.Is(err, ErrVersion) {
 			t.Errorf("Decode(version %d) = %v, want a *VersionError for version %d matching ErrVersion", v, err, v)
@@ -551,7 +551,8 @@ func TestAddEpisodesCannotWrap(t *testing.T) {
 
 // A member Decode does not know is ignored at every level, so one added
 // within version 2 reads with this reader, and so is each member of an
-// anime row, run or entry that the earlier version 2 shape had.
+// anime row, run or entry that the earlier version 2 shape had, except
+// tmdb_tv_id, which version 3 defines (TestDecodeRefusesVersion3Members).
 func TestDecodeIgnoresUnknownMembers(t *testing.T) {
 	good := encodeSample(t)
 	body := good
@@ -562,7 +563,7 @@ func TestDecodeIgnoresUnknownMembers(t *testing.T) {
 		{`"anidb":{"titles_dump"`, `"anidb":{"future":1,"titles_dump"`},
 		{`"attribution":{`, `"attribution":{"future":1,`},
 		{`{"anidb_id":1,`, `{"anidb_id":1,"future":[],`},
-		{`"tvdb_id":10,"mal_ids"`, `"tvdb_id":10,"tmdb_tv_id":20,"tmdb_movie_ids":[5],"mal_ids"`},
+		{`"tvdb_id":10,"mal_ids"`, `"tvdb_id":10,"tmdb_movie_ids":[5],"mal_ids"`},
 		{`"last":{"regular":4,`, `"last":{"future":1,"regular":4,`},
 		{`{"kind":"regular","start":1,`, `{"future":true,"kind":"regular","start":1,`},
 		{`"tvdb":[{"season":1,"episode":1,"episode_ids":[7001,7002]}]}`, `"tvdb":[{"season":1,"episode":1,"episode_ids":[7001,7002],"future":"x"}],"tmdb":[{"season":1,"episode":1}]}`},
@@ -582,6 +583,55 @@ func TestDecodeIgnoresUnknownMembers(t *testing.T) {
 	}
 	if !reflect.DeepEqual(doc, sample()) {
 		t.Errorf("Decode read an unknown member into the document: %+v", doc)
+	}
+}
+
+// A refusal of a TVDB episode id names the run and target that break the
+// rule.
+func TestDecodeIDRefusalsNameTheTarget(t *testing.T) {
+	good := encodeSample(t)
+	for _, tc := range []struct{ name, old, new, says string }{
+		{
+			"one TVDB episode with two ids", `"tvdb":[{"season":0,"episode":5}]`, `"tvdb":[{"season":0,"episode":5,"episode_ids":[7006]}]`,
+			"anime[0]: episodes[8].tvdb[0]: TVDB 10 S0E5 has the episode ids 7005 and 7006",
+		},
+		{
+			"one TVDB episode id on two TVDB episodes", `{"season":1,"episode":3}`, `{"season":1,"episode":3,"episode_ids":[7002]}`,
+			"anime[0]: episodes[1].tvdb[0]: TVDB episode id 7002 names TVDB 10 S1E2 and TVDB 10 S1E3",
+		},
+		{
+			"one TVDB episode id on two rows' episodes", `"tvdb":[{"season":2,"episode":1,"default":true}]`, `"tvdb":[{"season":2,"episode":1,"episode_ids":[7001,7010],"default":true}]`,
+			"anime[1]: episodes[0].tvdb[0]: TVDB episode id 7001 names TVDB 10 S1E1 and TVDB 10 S2E1",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			doc, err := Decode(strings.NewReader(strings.Replace(good, tc.old, tc.new, 1)), DefaultLimits())
+			if !errors.Is(err, ErrInvalid) || doc != nil || !strings.Contains(err.Error(), tc.says) {
+				t.Errorf("Decode = %v, %v; want ErrInvalid saying %q", doc, err, tc.says)
+			}
+		})
+	}
+}
+
+// A version 2 document may not carry a member only version 3 defines: one
+// that does is not a version 2 document, and each is refused at its path.
+func TestDecodeRefusesVersion3Members(t *testing.T) {
+	good := encodeSample(t)
+	for _, tc := range []struct{ name, old, new, path string }{
+		{"tmdb_tv_id on a row", `"tvdb_id":10,"mal_ids"`, `"tvdb_id":10,"tmdb_tv_id":20,"mal_ids"`, "anime[0]: tmdb_tv_id"},
+		{"tmdb_tv on a run", `"anidb_episode_ids":[101,102],`, `"anidb_episode_ids":[101,102],"tmdb_tv":[],`, "anime[0]: episodes[0].tmdb_tv"},
+		{"tvdb_order_only on a run", `"anidb_episode_ids":[101,102],`, `"anidb_episode_ids":[101,102],"tvdb_order_only":[{"episode_ids":[1,2]}],`, "anime[0]: episodes[0].tvdb_order_only"},
+		{"the tvdb table", `"end":4}]}]}`, `"end":4}]}],"tvdb":[]}`, ": tvdb is a version 3 member"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if !strings.Contains(good, tc.old) {
+				t.Fatalf("Setup: the sample lacks %q", tc.old)
+			}
+			doc, err := Decode(strings.NewReader(strings.Replace(good, tc.old, tc.new, 1)), DefaultLimits())
+			if !errors.Is(err, ErrInvalid) || doc != nil || !strings.Contains(err.Error(), tc.path) {
+				t.Errorf("Decode = %v, %v; want ErrInvalid at %s", doc, err, tc.path)
+			}
+		})
 	}
 }
 

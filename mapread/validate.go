@@ -7,22 +7,29 @@ import (
 )
 
 // validate checks what one row cannot: the table orders, the runs against
-// their row, the TVDB episode ids across rows, every part against the
-// anime it names, and against lim.MaxEpisodes the episodes the parts name
-// and those the runs' movies name.
+// their row, the TVDB and TMDB TV episode ids across rows, every part
+// against the anime it names, and against lim.MaxEpisodes the episodes the
+// parts name and those the runs' movies name. On a version 3 document it
+// first reads the TVDB table, fills each record-form target's slot from it
+// and holds the order-only records to it, then holds every table row to a
+// series the anime name.
 func validate(doc *Document, lim Limits) error {
+	var table *orderTable
+	if doc.Version == version3 {
+		var err error
+		if table, err = newOrderTable(doc.TVDB); err != nil {
+			return err
+		}
+	}
 	byID := make(map[int]*Anime, len(doc.Anime))
-	ids := tvdbIDs{byEpisode: map[TVDBEpisode]int{}, byID: map[int]TVDBEpisode{}}
+	tvdb, tmdb := newBijection[TVDBEpisode](keyTVDB, "TVDB"), newBijection[TMDBEpisode]("tmdb_tv", "TMDB")
 	movies := 0
 	for i := range doc.Anime {
 		a := &doc.Anime[i]
 		if i > 0 && a.AniDBID <= doc.Anime[i-1].AniDBID {
 			return invalid("anime", i, "anidb_id %d is not after %d", a.AniDBID, doc.Anime[i-1].AniDBID)
 		}
-		if err := validateRuns(a); err != nil {
-			return invalid("anime", i, "%v", err)
-		}
-		if err := ids.add(a); err != nil {
+		if err := checkRow(table, a, tvdb, tmdb); err != nil {
 			return invalid("anime", i, "%v", err)
 		}
 		var ok bool
@@ -31,27 +38,37 @@ func validate(doc *Document, lim Limits) error {
 		}
 		byID[a.AniDBID] = a
 	}
+	if table != nil {
+		if err := checkNamedSeries(doc); err != nil {
+			return err
+		}
+	}
 	return validateEntries(doc.Entries, byID, lim)
 }
 
-// tvdbIDs holds a document to one id per TVDB episode and one TVDB episode
-// per id, so a lookup by id finds one episode.
-type tvdbIDs struct {
-	byEpisode map[TVDBEpisode]int
-	byID      map[int]TVDBEpisode
-}
-
-func (m *tvdbIDs) add(a *Anime) error {
-	for ep, id := range tvdbEpisodeIDs(a) {
-		if had, ok := m.byEpisode[ep]; ok && had != id {
-			return fmt.Errorf("TVDB %d S%dE%d has the episode ids %d and %d", ep.Series, ep.Season, ep.Episode, had, id)
+// checkRow holds row a to its runs and, on version 3, to the table,
+// table being nil on version 2: it fills each record-form target's slot
+// from the table before the run checks and holds the order-only records
+// to it after them. It then adds the row's TVDB and TMDB TV episode ids
+// to the sets that span the rows.
+func checkRow(table *orderTable, a *Anime, tvdb bijection[TVDBEpisode], tmdb bijection[TMDBEpisode]) error {
+	if table != nil {
+		if err := table.fillRecords(a); err != nil {
+			return err
 		}
-		if had, ok := m.byID[id]; ok && had != ep {
-			return fmt.Errorf("TVDB episode id %d names %d S%dE%d and %d S%dE%d", id, had.Series, had.Season, had.Episode, ep.Series, ep.Season, ep.Episode)
-		}
-		m.byEpisode[ep], m.byID[id] = id, ep
 	}
-	return nil
+	if err := validateRuns(a); err != nil {
+		return err
+	}
+	if table != nil {
+		if err := table.orderOnly(a); err != nil {
+			return err
+		}
+	}
+	if err := tvdb.add(tvdbEpisodeIDs(a)); err != nil {
+		return err
+	}
+	return tmdb.add(tmdbEpisodeIDs(a))
 }
 
 // addMovieEpisodes adds to named each episode of a's runs once per movie
@@ -136,60 +153,102 @@ func validateRun(a *Anime, i int) error {
 		return err
 	}
 	if i > 0 {
-		p := &a.Episodes[i-1]
-		if pk, k := p.Kind.order(), r.Kind.order(); pk > k || pk == k && r.Start <= p.End {
-			return fmt.Errorf("is not after %s %d-%d", p.Kind, p.Start, p.End)
-		}
-		if p.ExtendedBy(r) {
-			return fmt.Errorf("continues %s %d-%d, so the two are one run", p.Kind, p.Start, p.End)
+		if err := r.follows(&a.Episodes[i-1]); err != nil {
+			return err
 		}
 	}
-	if err := runTargets(a.TVDBID, r.TVDB); err != nil {
+	if r.TVDB != nil && len(*r.TVDB) == 0 && a.TVDBID == 0 {
+		return errors.New("states tvdb [] on a row with no tvdb_id")
+	}
+	if err := checkRefs(tvdbRefs, a.TVDBID, r.targets()); err != nil {
 		return err
 	}
-	noTVDB := r.TVDB == nil && a.TVDBID == 0 || r.TVDB != nil && len(*r.TVDB) == 0
-	if r.AniDBEpisodeIDs == nil && r.TMDBMovies == nil && noTVDB {
+	if err := checkRefs(tmdbRefs, a.TMDBTVID, r.tmdbTargets()); err != nil {
+		return err
+	}
+	if err := checkRefs(orderOnlyRefs, a.TVDBID, r.TVDBOrderOnly); err != nil {
+		return err
+	}
+	if saysNothing(a, r) {
 		return errors.New("lists no AniDB episode and states no landing, which no run says")
 	}
 	return nil
 }
 
-// runTargets holds a run's tvdb to its row on series row: ascending by
-// series, season and episode, each once; a series member names a series
-// other than row's; and a row on no series states only targets that each
-// name theirs, so never [], since nowhere needs a series to be nowhere on.
-func runTargets(row int, tvdb *[]Target) error {
-	if tvdb == nil {
-		return nil
+// saysNothing reports whether run r of row a lists no AniDB episode and
+// states no landing: its tvdb is [], or absent on a row with no tvdb_id,
+// it has no tmdb_movies, and its tmdb_tv is [] or absent.
+func saysNothing(a *Anime, r *Run) bool {
+	noTVDB := r.TVDB == nil && a.TVDBID == 0 || r.TVDB != nil && len(*r.TVDB) == 0
+	return r.AniDBEpisodeIDs == nil && r.TMDBMovies == nil && noTVDB && noTMDBTV(r)
+}
+
+// follows holds run r after p, the run before it: later in kind and
+// number order, with no overlap, and not continuing it.
+func (r *Run) follows(p *Run) error {
+	if pk, k := p.Kind.order(), r.Kind.order(); pk > k || pk == k && r.Start <= p.End {
+		return fmt.Errorf("is not after %s %d-%d", p.Kind, p.Start, p.End)
 	}
-	if row == 0 && len(*tvdb) == 0 {
-		return errors.New("states tvdb [] on a row with no tvdb_id")
+	if p.ExtendedBy(r) {
+		return fmt.Errorf("continues %s %d-%d, so the two are one run", p.Kind, p.Start, p.End)
 	}
-	for j, t := range *tvdb {
+	return nil
+}
+
+// rowRef is an element of a run list that names a series or show of its
+// row's service, Series or Show, and sorts after it by key.
+type rowRef interface {
+	own() int
+	key() (int, int)
+}
+
+func (t Target) own() int                       { return t.Series }
+func (t Target) key() (season, episode int)     { return t.Season, t.Episode }
+func (t TMDBTarget) own() int                   { return t.Show }
+func (t TMDBTarget) key() (season, episode int) { return t.Season, t.Episode }
+func (o OrderOnly) own() int                    { return o.Series }
+func (o OrderOnly) key() (first, second int)    { return o.EpisodeIDs[0], 0 }
+
+// refNames names one run list in a refusal: its member, what an element
+// names, the row's id of that, and what an element is.
+type refNames struct{ member, noun, rowID, item string }
+
+var (
+	tvdbRefs      = refNames{keyTVDB, keySeries, keyTVDBID, "target"}
+	tmdbRefs      = refNames{"tmdb_tv", "show", "tmdb_tv_id", "target"}
+	orderOnlyRefs = refNames{"tvdb_order_only", keySeries, keyTVDBID, "object"}
+)
+
+// checkRefs holds one run list to its row, whose id of that service is
+// row: an element names an id other than row, names one when row is 0, and
+// the elements ascend strictly by resolved id, then key, the order v2
+// writes targets in.
+func checkRefs[T rowRef](n refNames, row int, list []T) error {
+	for j, t := range list {
 		switch {
-		case t.Series == 0 && row == 0:
-			return fmt.Errorf("tvdb[%d] names no series on a row with no tvdb_id", j)
-		case t.Series > 0 && t.Series == row:
-			return fmt.Errorf("tvdb[%d] names series %d, the row's tvdb_id", j, t.Series)
-		case j > 0 && !targetBefore((*tvdb)[j-1], t, row):
-			return fmt.Errorf("tvdb[%d] is not after the target before it", j)
+		case t.own() == 0 && row == 0:
+			return fmt.Errorf("%s[%d] names no %s on a row with no %s", n.member, j, n.noun, n.rowID)
+		case t.own() > 0 && t.own() == row:
+			return fmt.Errorf("%s[%d] names %s %d, the row's %s", n.member, j, n.noun, t.own(), n.rowID)
+		case j > 0 && compareRefs(list[j-1], t, row) >= 0:
+			return fmt.Errorf("%s[%d] is not after the %s before it", n.member, j, n.item)
 		}
 	}
 	return nil
 }
 
-// targetBefore orders targets of a row on series row by series, season,
-// then episode.
-func targetBefore(a, b Target, row int) bool {
-	return cmp.Or(cmp.Compare(a.on(row), b.on(row)), cmp.Compare(a.Season, b.Season), cmp.Compare(a.Episode, b.Episode)) < 0
+func compareRefs[T rowRef](a, b T, row int) int {
+	a1, a2 := a.key()
+	b1, b2 := b.key()
+	return cmp.Or(cmp.Compare(resolved(a.own(), row), resolved(b.own(), row)), cmp.Compare(a1, b1), cmp.Compare(a2, b2))
 }
 
 // runRange holds r's ids and end to its row: ids only with AniDB's list,
 // and an end past last only on regular episodes AniDB lists past the
-// count, which state no landing.
+// count, which state nothing on TVDB, TMDB TV or TMDB movies.
 func runRange(a *Anime, r *Run) error {
 	listed := r.AniDBEpisodeIDs != nil
-	pastCount := r.Kind == Regular && listed && r.TVDB == nil && r.TMDBMovies == nil
+	pastCount := r.Kind == Regular && listed && r.TVDB == nil && r.TMDBMovies == nil && r.TMDBTV == nil && r.TVDBOrderOnly == nil
 	switch last := a.Last.Of(r.Kind); {
 	case listed && !a.EpisodesListed:
 		return errors.New("lists AniDB episode ids on a row without episodes_listed")

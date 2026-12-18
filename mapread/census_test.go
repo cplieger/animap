@@ -10,7 +10,7 @@ import (
 
 func censusSample() *Document {
 	return &Document{
-		Version: Version, GeneratedAt: "2026-10-05T00:00:00Z",
+		Version: 2, GeneratedAt: "2026-10-05T00:00:00Z",
 		Anime: []Anime{
 			{AniDBID: 2, TVDBID: 3, Last: Last{Regular: 12, Special: 2}, EpisodesListed: true, Episodes: []Run{
 				{Kind: Regular, Start: 1, End: 10, AniDBEpisodeIDs: []int{21, 22, 23, 24, 25, 26, 27, 28, 29, 30}, TVDB: targets(at(1, 1))},

@@ -2,11 +2,22 @@ package mapread
 
 import "slices"
 
-// Version is the major version of the format this package reads and writes.
-// It is raised only for a breaking change; a member added within a version
-// is additive and Decode ignores members it does not know. A document in
-// the earlier shape also says version 2; Decode refuses it by its sources.
-const Version = 2
+// Version is the newest version of the format this package reads; Versions
+// lists every one. A program writing a Document sets Document.Version to the
+// version it writes: Version is no write default. A member added within a
+// version is additive, and Decode ignores members it does not know.
+const Version = version3
+
+// version3 is the format version that adds the TMDB TV members, the TVDB
+// table and record-form targets; every gate on their rules compares with it.
+const version3 = 3
+
+// versions is every version Decode reads, each under its own rules.
+var versions = [...]int{2, version3}
+
+// Versions returns every version Decode reads, ascending, a new slice on
+// each call.
+func Versions() []int { return slices.Clone(versions[:]) }
 
 // Document is a whole animap.json.
 //
@@ -18,6 +29,9 @@ type Document struct {
 	Attribution Attribution `json:"attribution"`
 	Anime       []Anime     `json:"anime"`
 	Entries     []Entry     `json:"entries"`
+	// TVDB is the TVDB episode-order table, one row per series: non-nil on
+	// version 3, [] for no row, and nil on version 2, where Encode omits it.
+	TVDB []SeriesOrders `json:"tvdb,omitzero"`
 }
 
 // Sources names what the document was built from.
@@ -59,6 +73,7 @@ type Anime struct {
 	AniDBID        int    `json:"anidb_id"`
 	Type           string `json:"type,omitempty"`
 	TVDBID         int    `json:"tvdb_id,omitempty"`
+	TMDBTVID       int    `json:"tmdb_tv_id,omitempty"`
 	MALIDs         []int  `json:"mal_ids,omitempty"`
 	Last           Last   `json:"last,omitzero"`
 	EpisodesListed bool   `json:"episodes_listed,omitempty"`
@@ -69,15 +84,50 @@ type Anime struct {
 // when a has one, then each other series a target names, in run order,
 // each once. It is empty for an anime on no TVDB series.
 func (a *Anime) TVDBSeries() []int {
-	out := appendNew(nil, a.TVDBID)
+	var s idSet
+	s.add(a.TVDBID)
 	for i := range a.Episodes {
 		if ts := a.Episodes[i].TVDB; ts != nil {
 			for _, t := range *ts {
-				out = appendNew(out, t.Series)
+				s.add(t.Series)
 			}
 		}
 	}
-	return out
+	return s.ids
+}
+
+// TMDBTVShows is every TMDB TV show a's episodes may be on: TMDBTVID
+// first when a has one, then each other show a target names, in run
+// order, each once. It is empty for an anime on no TMDB TV show.
+func (a *Anime) TMDBTVShows() []int {
+	var s idSet
+	s.add(a.TMDBTVID)
+	for i := range a.Episodes {
+		if ts := a.Episodes[i].TMDBTV; ts != nil {
+			for _, t := range *ts {
+				s.add(t.Show)
+			}
+		}
+	}
+	return s.ids
+}
+
+// idSet is the positive ids added to it, each once, in the order first
+// added.
+type idSet struct {
+	seen map[int]bool
+	ids  []int
+}
+
+func (s *idSet) add(id int) {
+	if id <= 0 || s.seen[id] {
+		return
+	}
+	if s.seen == nil {
+		s.seen = map[int]bool{}
+	}
+	s.seen[id] = true
+	s.ids = append(s.ids, id)
 }
 
 // Last is the highest episode number of each kind the document places; 0
@@ -127,28 +177,30 @@ func (l *Last) field(k Kind) *int {
 }
 
 // Run is consecutive AniDB episodes Start to End of one kind: episode
-// Start+i lands on (Series, Season, Episode+i) of every TVDB target. A nil
-// TVDB states nothing there; an empty list lands nowhere. TMDBMovies are
-// the TMDB movies each episode of the run is, aliases of one work, nil for
-// none stated. AniDBEpisodeIDs[i] is episode Start+i's AniDB episode id
-// when AniDB lists the run's episodes, and nil when it lists none of them.
+// Start+i lands on (Season, Episode+i) of each TVDB and TMDB TV target, a
+// nil list stating nothing and an empty one nowhere. TVDBOrderOnly are the
+// TVDB records the episodes are that only a non-official order places.
+// TMDBMovies are the movies each episode is, aliases of one work.
+// AniDBEpisodeIDs[i] is episode Start+i's AniDB id, nil when none is listed.
 //
 //nolint:govet // fieldalignment: member order is the published JSON order
 type Run struct {
-	Kind            Kind      `json:"kind"`
-	Start           int       `json:"start"`
-	End             int       `json:"end"`
-	AniDBEpisodeIDs []int     `json:"anidb_episode_ids,omitempty"`
-	TVDB            *[]Target `json:"tvdb,omitempty"`
-	TMDBMovies      []int     `json:"tmdb_movies,omitempty"`
+	Kind            Kind          `json:"kind"`
+	Start           int           `json:"start"`
+	End             int           `json:"end"`
+	AniDBEpisodeIDs []int         `json:"anidb_episode_ids,omitempty"`
+	TVDB            *[]Target     `json:"tvdb,omitempty"`
+	TVDBOrderOnly   []OrderOnly   `json:"tvdb_order_only,omitempty"`
+	TMDBTV          *[]TMDBTarget `json:"tmdb_tv,omitempty"`
+	TMDBMovies      []int         `json:"tmdb_movies,omitempty"`
 }
 
-// Target is a TVDB episode in official order as a row writes it; an Index
-// answers with a Placement instead. Series is the TVDB series it is on
-// when that is not the row's TVDBID, 0 for the row's. EpisodeIDs[i] is the
-// TVDB episode id of Episode+i, where the run's episode Start+i lands, nil
-// when the document holds none. Default marks a target that rests only on
-// a default, not on a stated placement.
+// Target is a TVDB episode in official order as a row writes it. Series is
+// its series when that is not the row's TVDBID, 0 for the row's.
+// EpisodeIDs[i] is the TVDB episode id of Episode+i, nil when the document
+// holds none. Default marks a target resting only on a default. On version
+// 3 a target with EpisodeIDs is in record form, and Decode fills Season and
+// Episode from the TVDB table's official order.
 //
 //nolint:govet // fieldalignment: member order is the published JSON order
 type Target struct {
@@ -160,41 +212,139 @@ type Target struct {
 }
 
 // on is the series t is on, for a target of a row on series row.
-func (t Target) on(row int) int {
-	if t.Series > 0 {
-		return t.Series
+func (t Target) on(row int) int { return resolved(t.Series, row) }
+
+// resolved is a target's series or show: its own when it names one, else
+// its row's.
+func resolved(own, row int) int {
+	if own > 0 {
+		return own
 	}
 	return row
 }
 
-// ExtendedBy reports whether next continues r, so the two must be written
-// as one run: the next number of r's kind, both listed by AniDB or
-// neither, TVDB statements of the same form whose targets keep their
-// series, season and Default flag, are each one episode on and hold TVDB
-// episode ids in both or neither, and equal TMDBMovies. Decode refuses a
-// document holding such a pair; a producer merges it.
+// OrderOnly is TVDB records of Series, 0 for the row's TVDBID, that only a
+// non-official order places: EpisodeIDs[i] is the record the run's episode
+// Start+i is.
+//
+//nolint:govet // fieldalignment: member order is the published JSON order
+type OrderOnly struct {
+	Series     int   `json:"series,omitempty"`
+	EpisodeIDs []int `json:"episode_ids"`
+}
+
+// TMDBTarget is a TMDB TV episode in TMDB's default order as a row writes
+// it. Show is the TMDB TV show it is on when that is not the row's
+// TMDBTVID, 0 for the row's. EpisodeIDs[i] is the TMDB episode id of
+// Episode+i, where the run's episode Start+i is.
+//
+//nolint:govet // fieldalignment: member order is the published JSON order
+type TMDBTarget struct {
+	Show       int   `json:"show,omitempty"`
+	Season     int   `json:"season"`
+	Episode    int   `json:"episode"`
+	EpisodeIDs []int `json:"episode_ids"`
+}
+
+// on is the show t is on, for a target of a row on show row.
+func (t TMDBTarget) on(row int) int { return resolved(t.Show, row) }
+
+// SeriesOrders is one TVDB series' row of the episode-order table: a live
+// row holds Orders, official first, and OrdersIncomplete when the
+// publisher lacks an order the series has; a dead row is a series TVDB
+// removed, MergedInto the series it went into, 0 for none.
+//
+//nolint:govet // fieldalignment: member order is the published JSON order
+type SeriesOrders struct {
+	Series           int     `json:"series"`
+	Dead             bool    `json:"dead,omitempty"`
+	MergedInto       int     `json:"merged_into,omitempty"`
+	OrdersIncomplete bool    `json:"orders_incomplete,omitempty"`
+	Orders           []Order `json:"orders,omitempty"`
+}
+
+// Order is one TVDB episode order of a series: Type and ID are TVDB's
+// season type and its id, Name the type's name and AlternateName the
+// series' own name for it. Records says, on a non-official order with
+// Episodes, whether its records are all in the official order (aired),
+// none are (own), or both (mixed). Seasons are every season of the order;
+// Episodes are its placements as runs.
+//
+//nolint:govet // fieldalignment: member order is the published JSON order
+type Order struct {
+	Type          string        `json:"type"`
+	ID            int           `json:"id"`
+	Name          string        `json:"name,omitempty"`
+	AlternateName string        `json:"alternate_name,omitempty"`
+	Records       string        `json:"records,omitempty"`
+	Seasons       []SeasonCount `json:"seasons,omitempty"`
+	Episodes      []OrderRun    `json:"episodes,omitempty"`
+}
+
+// The TVDB order types the table names: Official is the aired order,
+// which every live row starts with; Absolute is never published.
+const (
+	Official = "official"
+	Absolute = "absolute"
+)
+
+// The values of Order.Records.
+const (
+	RecordsAired = "aired"
+	RecordsOwn   = "own"
+	RecordsMixed = "mixed"
+)
+
+// SeasonCount is one season of an order: IDs are the TVDB season records
+// numbered that season, ascending, nil when none lists it, and Episodes
+// the number of placements the order has in it.
+//
+//nolint:govet // fieldalignment: member order is the published JSON order
+type SeasonCount struct {
+	Season   int   `json:"season"`
+	IDs      []int `json:"ids,omitempty"`
+	Episodes int   `json:"episodes"`
+}
+
+// OrderRun is consecutive episodes of one season of an order: record
+// EpisodeIDs[i] sits at episode Episode+i.
+//
+//nolint:govet // fieldalignment: member order is the published JSON order
+type OrderRun struct {
+	Season     int   `json:"season"`
+	Episode    int   `json:"episode"`
+	EpisodeIDs []int `json:"episode_ids"`
+}
+
+// ExtendedBy reports whether next continues r, so Decode refuses the pair
+// and a producer writes it as one run: the next number of r's kind, AniDB
+// listing both or neither; tvdb and tmdb_tv each absent in both or as many
+// targets in both, each one episode on from its pair (TVDB: series,
+// season, Default, ids in both or neither; TMDB TV: show, season);
+// order-only objects on the same series; equal TMDBMovies. A version 3
+// record-form target is compared by the aired slot Decode fills in Season
+// and Episode, so a producer building one sets it.
 func (r *Run) ExtendedBy(next *Run) bool {
 	if r.Kind != next.Kind || r.End != next.Start-1 || (r.AniDBEpisodeIDs == nil) != (next.AniDBEpisodeIDs == nil) {
 		return false
 	}
-	return advances(r.TVDB, next.TVDB, next.Start-r.Start) && slices.Equal(r.TMDBMovies, next.TMDBMovies)
+	step := next.Start - r.Start
+	return pairwise(r.TVDB, next.TVDB, func(a, b Target) bool {
+		return a.Series == b.Series && a.Season == b.Season && a.Default == b.Default && a.Episode+step == b.Episode &&
+			(a.EpisodeIDs == nil) == (b.EpisodeIDs == nil)
+	}) && pairwise(r.TMDBTV, next.TMDBTV, func(a, b TMDBTarget) bool {
+		return a.Show == b.Show && a.Season == b.Season && a.Episode+step == b.Episode
+	}) && slices.EqualFunc(r.TVDBOrderOnly, next.TVDBOrderOnly, func(a, b OrderOnly) bool { return a.Series == b.Series }) &&
+		slices.Equal(r.TMDBMovies, next.TMDBMovies)
 }
 
-func advances(run, next *[]Target, step int) bool {
-	if run == nil || next == nil {
-		return run == nil && next == nil
+// pairwise reports whether a and b are both nil, or both lists of one
+// length whose pairs are all same.
+func pairwise[T any](a, b *[]T, same func(x, y T) bool) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
 	}
-	a, b := *run, *next
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i].Series != b[i].Series || a[i].Season != b[i].Season || a[i].Default != b[i].Default || a[i].Episode+step != b[i].Episode ||
-			(a[i].EpisodeIDs == nil) != (b[i].EpisodeIDs == nil) {
-			return false
-		}
-	}
-	return true
+	return slices.EqualFunc(*a, *b, same)
 }
 
 // Entry is one AniList entry: its type, its ids and the AniDB episodes it
