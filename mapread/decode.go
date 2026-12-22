@@ -50,8 +50,8 @@ func DefaultLimits() Limits {
 
 // maxNumber bounds every episode number, count and season, so the
 // arithmetic within one run or part (a target plus an offset into the run,
-// End-Start+1) stays far inside a 32-bit int; addEpisodes guards the sum
-// over parts.
+// End-Start+1) stays far inside a 32-bit int; episodeBudget guards the
+// sums over parts and over movies.
 const maxNumber = 1 << 20
 
 func (l Limits) orDefault() Limits {

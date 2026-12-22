@@ -2,6 +2,13 @@
 
 Each section below is one change that needs an edit in your code, newest first. To see the steps between the version you pin and the one you move to, run `git diff mapread/<old tag>..mapread/<new tag> -- mapread/docs/migrating.md` in a clone of this repository, for example `git diff mapread/v0.3.4-dev.1..mapread/v0.4.0-dev.3 -- mapread/docs/migrating.md`.
 
+## The census checks are methods
+
+`CheckShrink` and `CheckFloors` are now methods of `Census`, called on the census they judge, so a call names the new census once, before the dot, and the census it is compared with, or the floors, as the argument.
+
+1. Replace `mapread.CheckShrink(prev, cur, acceptShrink)` with `cur.CheckShrink(prev, acceptShrink)`.
+2. Replace `mapread.CheckFloors(floors, cur)` with `cur.CheckFloors(floors)`.
+
 ## Format version 3
 
 mapread now reads format versions 2 and 3, and `Version` is 3, the newest it reads; `Versions` returns both. Version 3 adds where each AniDB episode is on TMDB TV (`Anime.TMDBTVID`, `Run.TMDBTV`, `Episode.TMDBTV`, and the lookups `AtTMDBTV`, `AtTMDBTVEpisodeID` and `TMDBTVShow`) and TheTVDB's other episode orders, DVD, alternate, regional and the rest, never absolute (the document's `TVDB` table, `Run.TVDBOrderOnly`, `Landing.OrderOnly`, and the lookups `Orders`, `InOrder`, `AtOrderSlot` and `OrderOnly`). In version 3 a TheTVDB target that names its episode by id carries no season and episode in the file; mapread fills them from the table, so `Target`, `Placement` and every aired-order lookup answer as before, except for the few TheTVDB episode ids version 3 does not state (an id on a series TheTVDB marked dead, or on a slot whose earlier episode TheTVDB removed), where `AtTVDBEpisodeID` answers nothing and `Placement.ID` is 0. On a version 2 file the new lookups answer nothing.

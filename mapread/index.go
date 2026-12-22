@@ -425,17 +425,34 @@ func tmdbStatement(a *Anime, r *Run, n int) *TMDBStatement {
 	return s
 }
 
-// partRange is the kind and the numbers from to to that p names on a: a
-// combined part names every regular episode, and a part with no range 1 to
-// the kind's last.
-func partRange(a *Anime, p Part) (k Kind, from, to int) {
+// episodeSpan is the episodes from to to, both included, of one kind of
+// one anime; from > to is an empty span.
+type episodeSpan struct {
+	kind     Kind
+	from, to int
+}
+
+// partRange is the span p names on a: a combined part names every regular
+// episode, and a part with no range 1 to the kind's last.
+func partRange(a *Anime, p Part) episodeSpan {
 	switch {
 	case p.Combined:
-		return Regular, 1, a.Last.Regular
+		return episodeSpan{kind: Regular, from: 1, to: a.Last.Regular}
 	case p.Start > 0:
-		return p.Kind, p.Start, p.End
+		return episodeSpan{kind: p.Kind, from: p.Start, to: p.End}
 	}
-	return p.Kind, 1, a.Last.Of(p.Kind)
+	return episodeSpan{kind: p.Kind, from: 1, to: a.Last.Of(p.Kind)}
+}
+
+// firstRun is the index in runs, sorted as a row's runs are, of the first
+// run of s's kind that ends at or after s.from; else of the first run of a
+// later kind; else len(runs).
+func (s episodeSpan) firstRun(runs []Run) int {
+	o := s.kind.order()
+	return sort.Search(len(runs), func(i int) bool {
+		ro := runs[i].Kind.order()
+		return ro > o || ro == o && runs[i].End >= s.from
+	})
 }
 
 // Episodes expands e's parts into its episodes, in order.
@@ -446,20 +463,20 @@ func (x *Index) Episodes(e Entry) []EntryEpisode {
 		if a == nil {
 			continue
 		}
-		k, from, to := partRange(a, p)
+		s := partRange(a, p)
 		if p.Combined {
-			if to == 0 {
+			if s.to == 0 {
 				continue
 			}
 			ep := EntryEpisode{Number: len(out) + 1}
-			for n := from; n <= to; n++ {
-				ep.Refs = append(ep.Refs, named(a, k, n))
+			for n := s.from; n <= s.to; n++ {
+				ep.Refs = append(ep.Refs, named(a, s.kind, n))
 			}
 			out = append(out, ep)
 			continue
 		}
-		for n := from; n <= to; n++ {
-			out = append(out, EntryEpisode{Number: len(out) + 1, Refs: []AniDBEpisode{named(a, k, n)}})
+		for n := s.from; n <= s.to; n++ {
+			out = append(out, EntryEpisode{Number: len(out) + 1, Refs: []AniDBEpisode{named(a, s.kind, n)}})
 		}
 	}
 	return out
@@ -491,9 +508,8 @@ func (x *Index) Routes(e Entry) Routes {
 
 // addPart adds the series p's episodes land on, else a's TVDBID.
 func (r *Routes) addPart(a *Anime, p Part, seen map[int]bool) {
-	k, from, to := partRange(a, p)
 	landed := false
-	for run := range crossed(a.Episodes, k, from, to) {
+	for run := range crossed(a.Episodes, partRange(a, p)) {
 		if run == nil {
 			continue
 		}
@@ -520,18 +536,14 @@ func (r *Routes) addSeries(seen map[int]bool, s int) {
 // holds each film's place in r.Films by its movies, so a run finds its
 // film once for all its episodes.
 func (r *Routes) addFilms(a *Anime, p Part, films map[string]int) {
-	k, from, to := partRange(a, p)
-	if from > to {
+	s := partRange(a, p)
+	if s.from > s.to {
 		return
 	}
-	o, runs, n := k.order(), a.Episodes, from
-	i := sort.Search(len(runs), func(i int) bool {
-		ro := runs[i].Kind.order()
-		return ro > o || ro == o && runs[i].End >= from
-	})
-	for ; i < len(runs) && runs[i].Kind == k && runs[i].Start <= to; i++ {
+	runs, n := a.Episodes, s.from
+	for i := s.firstRun(runs); i < len(runs) && runs[i].Kind == s.kind && runs[i].Start <= s.to; i++ {
 		run := &runs[i]
-		lo, hi := max(run.Start, n), min(run.End, to)
+		lo, hi := max(run.Start, n), min(run.End, s.to)
 		r.NoFilm += lo - n
 		n = hi + 1
 		if run.TMDBMovies == nil {
@@ -549,20 +561,15 @@ func (r *Routes) addFilms(a *Anime, p Part, films map[string]int) {
 			r.Films[f].Refs = append(r.Films[f].Refs, episodeAt(a.AniDBID, run, off))
 		}
 	}
-	r.NoFilm += max(to-n+1, 0)
+	r.NoFilm += max(s.to-n+1, 0)
 }
 
-// crossed yields, in episode order, each run of kind k holding an episode
-// from from to to, and nil once for each stretch of them no run covers.
-func crossed(runs []Run, k Kind, from, to int) iter.Seq[*Run] {
+// crossed yields, in episode order, each run of s's kind holding an
+// episode of s, and nil once for each stretch of s no run covers.
+func crossed(runs []Run, s episodeSpan) iter.Seq[*Run] {
 	return func(yield func(*Run) bool) {
-		o := k.order()
-		i := sort.Search(len(runs), func(i int) bool {
-			ro := runs[i].Kind.order()
-			return ro > o || ro == o && runs[i].End >= from
-		})
-		next := from
-		for ; next <= to && i < len(runs) && runs[i].Kind == k && runs[i].Start <= to; i++ {
+		next := s.from
+		for i := s.firstRun(runs); next <= s.to && i < len(runs) && runs[i].Kind == s.kind && runs[i].Start <= s.to; i++ {
 			if runs[i].Start > next && !yield(nil) {
 				return
 			}
@@ -571,7 +578,7 @@ func crossed(runs []Run, k Kind, from, to int) iter.Seq[*Run] {
 			}
 			next = runs[i].End + 1
 		}
-		if next <= to {
+		if next <= s.to {
 			yield(nil)
 		}
 	}
@@ -587,8 +594,7 @@ func (x *Index) Movies(e Entry) [][]int {
 		if a == nil {
 			continue
 		}
-		k, from, to := partRange(a, p)
-		for r := range crossed(a.Episodes, k, from, to) {
+		for r := range crossed(a.Episodes, partRange(a, p)) {
 			if r == nil || r.TMDBMovies == nil || slices.ContainsFunc(out, func(l []int) bool { return slices.Equal(l, r.TMDBMovies) }) {
 				continue
 			}
