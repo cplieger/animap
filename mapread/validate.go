@@ -23,7 +23,7 @@ func validate(doc *Document, lim Limits) error {
 	}
 	byID := make(map[int]*Anime, len(doc.Anime))
 	tvdb, tmdb := newBijection[TVDBEpisode](&tvdbRefs), newBijection[TMDBEpisode](&tmdbRefs)
-	movies := 0
+	movies := episodeBudget{limit: lim.MaxEpisodes}
 	for i := range doc.Anime {
 		a := &doc.Anime[i]
 		if i > 0 && a.AniDBID <= doc.Anime[i-1].AniDBID {
@@ -32,8 +32,7 @@ func validate(doc *Document, lim Limits) error {
 		if err := checkRow(table, a, tvdb, tmdb); err != nil {
 			return invalid("anime", i, "%v", err)
 		}
-		var ok bool
-		if movies, ok = addMovieEpisodes(movies, a, lim.MaxEpisodes); !ok {
+		if !movies.addMovies(a) {
 			return fmt.Errorf("%w: the runs' tmdb_movies name more than %d AniDB episodes", ErrTooLarge, lim.MaxEpisodes)
 		}
 		byID[a.AniDBID] = a
@@ -71,26 +70,39 @@ func checkRow(table *orderTable, a *Anime, tvdb bijection[TVDBEpisode], tmdb bij
 	return tmdb.add(tmdbEpisodeIDs(a))
 }
 
-// addMovieEpisodes adds to named each episode of a's runs once per movie
-// it states, what Index.AtTMDBMovie expands over every movie, false when
-// that is over limit.
-func addMovieEpisodes(named int, a *Anime, limit int) (int, bool) {
+// episodeBudget counts AniDB episodes, named so far, against limit.
+type episodeBudget struct{ named, limit int }
+
+// add counts n more episodes, false, counting none, when that is over the
+// limit. It compares before adding: on a 32-bit int the sum itself can
+// wrap.
+func (b *episodeBudget) add(n int) bool {
+	if n > b.limit-b.named {
+		return false
+	}
+	b.named += n
+	return true
+}
+
+// addMovies counts each episode of a's runs once per movie it states,
+// what Index.AtTMDBMovie expands over every movie, false when that is over
+// the limit.
+func (b *episodeBudget) addMovies(a *Anime) bool {
 	for i := range a.Episodes {
 		r := &a.Episodes[i]
 		for range r.TMDBMovies {
-			var ok bool
-			if named, ok = addEpisodes(named, r.End-r.Start+1, limit); !ok {
-				return named, false
+			if !b.add(r.End - r.Start + 1) {
+				return false
 			}
 		}
 	}
-	return named, true
+	return true
 }
 
 // validateEntries checks the entries' order and parts, and the episodes
 // the parts name against lim.MaxEpisodes.
 func validateEntries(entries []Entry, byID map[int]*Anime, lim Limits) error {
-	named := 0
+	named := episodeBudget{limit: lim.MaxEpisodes}
 	for i := range entries {
 		if err := entryOrder(entries, i); err != nil {
 			return invalid("entries", i, "%v", err)
@@ -99,8 +111,7 @@ func validateEntries(entries []Entry, byID map[int]*Anime, lim Limits) error {
 			if err := validatePart(p, byID[p.AniDBID]); err != nil {
 				return invalid("entries", i, "parts[%d]: %v", j, err)
 			}
-			var ok bool
-			if named, ok = addEpisodes(named, partEpisodes(p, byID[p.AniDBID]), lim.MaxEpisodes); !ok {
+			if !named.add(partEpisodes(p, byID[p.AniDBID])) {
 				return fmt.Errorf("%w: the entries name more than %d AniDB episodes", ErrTooLarge, lim.MaxEpisodes)
 			}
 		}
@@ -108,20 +119,11 @@ func validateEntries(entries []Entry, byID map[int]*Anime, lim Limits) error {
 	return nil
 }
 
-// addEpisodes is named+n, false when that is over limit. It compares
-// before adding: on a 32-bit int the sum itself can wrap.
-func addEpisodes(named, n, limit int) (int, bool) {
-	if n > limit-named {
-		return named, false
-	}
-	return named + n, true
-}
-
 // partEpisodes is how many AniDB episodes p names, as Index.Episodes
 // expands it.
 func partEpisodes(p Part, a *Anime) int {
-	_, from, to := partRange(a, p)
-	return to - from + 1
+	s := partRange(a, p)
+	return s.to - s.from + 1
 }
 
 func invalid(table string, i int, format string, args ...any) error {

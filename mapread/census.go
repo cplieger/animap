@@ -94,26 +94,31 @@ var populations = []struct {
 	{func(c *Census) int { return c.AniDBEpisodeIDs }, "anidb_episode_ids"},
 }
 
-// CheckShrink judges cur against prev, the census of the release cur
+// CheckShrink judges c against prev, the census of the release c
 // replaces. A population prev holds may never reach 0. Without
-// acceptShrink each must keep KeepPercent of prev's, compared in integers
-// (cur*100 < prev*KeepPercent refuses).
-func CheckShrink(prev, cur Census, acceptShrink bool) error {
+// acceptShrink each must keep at least kept of prev's.
+func (c Census) CheckShrink(prev Census, acceptShrink bool) error {
 	for _, p := range populations {
-		was, now := p.of(&prev), p.of(&cur)
+		was, now := p.of(&prev), p.of(&c)
 		extinct := was > 0 && now == 0
-		if extinct || !acceptShrink && now*100 < was*KeepPercent {
+		if extinct || !acceptShrink && now < kept(was) {
 			return &ShrinkError{Population: p.name, Was: was, Now: now, Extinct: extinct}
 		}
 	}
 	return nil
 }
 
-// CheckFloors judges cur when there is no release to compare with: each
+// kept is the least count that keeps KeepPercent of was, a count, rounded
+// up. It multiplies no count, so a count near the int's top cannot wrap.
+func kept(was int) int {
+	return was/100*KeepPercent + (was%100*KeepPercent+99)/100
+}
+
+// CheckFloors judges c when there is no release to compare with: each
 // population must reach floors'. No override applies.
-func CheckFloors(floors, cur Census) error {
+func (c Census) CheckFloors(floors Census) error {
 	for _, p := range populations {
-		floor, now := p.of(&floors), p.of(&cur)
+		floor, now := p.of(&floors), p.of(&c)
 		if now < floor {
 			return &ShrinkError{Population: p.name, Was: floor, Now: now, Extinct: now == 0, Floor: true}
 		}

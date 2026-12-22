@@ -57,166 +57,253 @@ func TestEncodeIsCanonical(t *testing.T) {
 // special4 is the sample's run of AniDB 1 special 4, on another series.
 const special4 = `{"kind":"special","start":4,"end":4,"anidb_episode_ids":[204],"tvdb":[{"series":11,"season":0,"episode":1,"episode_ids":[7101]}]}`
 
-// Each refusal is one rule of the format; the sentinel says which class.
+// Each edit of the version 2 sample breaks one rule of the format, and
+// Decode refuses it with the class and the words that name the rule. A
+// "precedence" case breaks two rules no edit can split and pins which
+// refusal comes first.
 func TestDecodeRefuses(t *testing.T) {
 	good := encodeSample(t)
 	const (
-		tail = `"end":4}]}]}`
-		film = `"anidb_episode_ids":[900],"tmdb_movies":[30,31]}`
+		tail  = `"end":4}]}]}`
+		film  = `"anidb_episode_ids":[900],"tmdb_movies":[30,31]}`
+		row4  = `{"anidb_id":4,"type":"OVA"}`
+		part3 = `"kind":"special","start":1,"end":2}`
+		unl1  = `{"kind":"regular","start":1,"end":2,"tvdb":[{"season":2`
+		cred1 = `{"kind":"credit","start":1,"end":1,"anidb_episode_ids":[301],"tvdb":[]}`
+		oth1  = `{"kind":"other","start":1,"end":1,"tvdb":[{"season":0,"episode":5}]}`
 	)
+	anime := good[strings.Index(good, `"anime":[`):strings.Index(good, `,"entries":[`)]
+	entries := good[strings.Index(good, `"entries":[`) : strings.LastIndex(good, "]")+1]
+	row3 := good[strings.Index(good, `{"anidb_id":3,"type"`):strings.Index(good, ","+row4)]
+	entry1 := good[strings.Index(good, `{"anilist_id":1,`):strings.Index(good, `,{"anilist_id":2,`)]
+	entry2 := good[strings.Index(good, `{"anilist_id":2,`):strings.Index(good, `,{"anilist_id":3,`)]
+	minInt := strconv.Itoa(math.MinInt)
 	for _, tc := range []struct {
 		name, old, new string
 		want           error
+		says           string
 	}{
-		{"version 1", `"version":2`, `"version":1`, ErrVersion},
-		{"version 4", `"version":2`, `"version":4`, ErrVersion},
-		{"version not first", `{"version":2,"generated_at":"2026-10-05T00:00:00Z",`, `{"generated_at":"2026-10-05T00:00:00Z","version":2,`, ErrNotDocument},
-		{"a member before version", `{"version":2,`, `{"x":3,"version":2,`, ErrNotDocument},
-		{"an integer member in version's place", `{"version":2,`, `{"x":3,`, ErrNotDocument},
-		{"version a string", `"version":2`, `"version":"2"`, ErrNotDocument},
-		{"version null", `"version":2`, `"version":null`, ErrNotDocument},
-		{"version the smallest int", `"version":2`, `"version":` + strconv.Itoa(math.MinInt), ErrVersion},
-		{"version past the int range", `"version":2`, `"version":99999999999999999999`, ErrNotDocument},
-		{"version written with a fraction", `"version":2`, `"version":2.0`, ErrNotDocument},
-		{"a repeated version", tail, tail[:len(tail)-1] + `,"version":2}`, ErrNotDocument},
-		{"a case-folded repeated version", tail, tail[:len(tail)-1] + `,"Version":3}`, ErrNotDocument},
-		{"a case-folded repeated table", tail, tail[:len(tail)-1] + `,"ANIME":[]}`, ErrNotDocument},
-		{"a case-folded repeated generated_at", tail, tail[:len(tail)-1] + `,"Generated_At":"x"}`, ErrNotDocument},
-		{"an unknown member repeated case-folded", `{"version":2,`, `{"version":2,"future":1,"FUTURE":2,`, ErrNotDocument},
-		{"generated_at not a time", `"generated_at":"2026-10-05T00:00:00Z"`, `"generated_at":"not-a-time"`, ErrInvalid},
-		{"generated_at not in UTC", `"generated_at":"2026-10-05T00:00:00Z"`, `"generated_at":"2026-10-05T02:00:00+02:00"`, ErrInvalid},
-		{"generated_at a date only", `"generated_at":"2026-10-05T00:00:00Z"`, `"generated_at":"2026-10-05"`, ErrInvalid},
-		{"generated_at at an unknown offset", `"generated_at":"2026-10-05T00:00:00Z"`, `"generated_at":"2026-10-05T00:00:00-00:00"`, ErrInvalid},
-		{"generated_at a leap second before 23:59", `"generated_at":"2026-10-05T00:00:00Z"`, `"generated_at":"2026-12-31T22:59:60Z"`, ErrInvalid},
-		{"generated_at on a day the month lacks", `"generated_at":"2026-10-05T00:00:00Z"`, `"generated_at":"2026-02-29T00:00:00Z"`, ErrInvalid},
-		{"generated_at with a signed hour", `"generated_at":"2026-10-05T00:00:00Z"`, `"generated_at":"2026-10-05T+1:00:00Z"`, ErrInvalid},
-		{"generated_at hour 24", `"generated_at":"2026-10-05T00:00:00Z"`, `"generated_at":"2026-10-05T24:00:00Z"`, ErrInvalid},
-		{"a table missing", `,"entries":[`, `,"rows":[`, ErrNotDocument},
-		{"tables out of order", `"anime":[`, `"animex":[`, ErrNotDocument},
-		{"a repeated member", `"attribution":{`, `"anime":[],"attribution":{`, ErrNotDocument},
-		{"a table null", `"entries":[{"anilist_id":1`, `"entries":null,"x":[{"anilist_id":1`, ErrNotDocument},
-		{"trailing data", tail, tail + ` {}`, ErrNotDocument},
-		{"sources.mapping.revision empty", `"revision":"r"`, `"revision":""`, ErrInvalid},
-		{"sources.mapping.revision of 101 bytes", `"revision":"r"`, `"revision":"` + strings.Repeat("r", 101) + `"`, ErrInvalid},
-		{"sources.mapping.revision null", `"revision":"r"`, `"revision":null`, ErrInvalid},
-		{"sources.mapping without revision", `"mapping":{"revision":"r"}`, `"mapping":{}`, ErrInvalid},
-		{"sources.anidb.titles_dump malformed", `"titles_dump":"2026-10-04"`, `"titles_dump":"2026-10-4"`, ErrInvalid},
-		{"sources.anidb.titles_dump a time", `"titles_dump":"2026-10-04"`, `"titles_dump":"2026-10-04T00:00:00Z"`, ErrInvalid},
-		{"sources.anidb.titles_dump impossible", `"titles_dump":"2026-10-04"`, `"titles_dump":"2026-02-30"`, ErrInvalid},
-		{"a missing source", `"mapping":{"revision":"r"},`, ``, ErrInvalid},
-		{"anime out of order", `{"anidb_id":2,`, `{"anidb_id":1,`, ErrInvalid},
-		{"a run past last", `"last":{"regular":2}`, `"last":{"regular":1}`, ErrInvalid},
-		{"a run with no last", `"last":{"regular":2},`, ``, ErrInvalid},
-		{"runs out of order", `{"kind":"special","start":1,"end":1,`, `{"kind":"special","start":3,"end":3,`, ErrInvalid},
-		{"kinds out of order", `{"kind":"other","start":1`, `{"kind":"regular","start":1`, ErrInvalid},
-		{"overlapping runs", `{"kind":"regular","start":3,"end":3`, `{"kind":"regular","start":2,"end":3`, ErrInvalid},
-		{"start after end", `"start":3,"end":3`, `"start":3,"end":2`, ErrInvalid},
-		{"an unknown kind", `"kind":"other"`, `"kind":"trailer"`, ErrInvalid},
-		{"an unlisted run landing nowhere", `{"kind":"other","start":1,"end":1,"tvdb":[{"season":0,"episode":5}]}`, `{"kind":"other","start":1,"end":1,"tvdb":[]}`, ErrInvalid},
-		{"an unlisted run with no landing on a row with no tvdb_id", `{"kind":"regular","start":1,"end":1,` + film, `{"kind":"regular","start":1,"end":1}`, ErrInvalid},
-		{"fewer ids than episodes", `"anidb_episode_ids":[101,102]`, `"anidb_episode_ids":[101]`, ErrInvalid},
-		{"more ids than episodes", `"anidb_episode_ids":[101,102]`, `"anidb_episode_ids":[101,102,103]`, ErrInvalid},
-		{"an id of 0", `"anidb_episode_ids":[101,102]`, `"anidb_episode_ids":[101,0]`, ErrInvalid},
-		{"an empty id list", `"anidb_episode_ids":[105]`, `"anidb_episode_ids":[]`, ErrInvalid},
-		{"ids as strings", `"anidb_episode_ids":[105]`, `"anidb_episode_ids":["105"]`, ErrInvalid},
-		{"ids on a row without AniDB's list", `,"episodes_listed":true`, ``, ErrInvalid},
-		{"episodes_listed false", `"episodes_listed":true`, `"episodes_listed":false`, ErrInvalid},
-		{"a run past last that states tvdb", `"anidb_episode_ids":[105]}`, `"anidb_episode_ids":[105],"tvdb":[]}`, ErrInvalid},
-		{"a run past last that states tmdb_movies", `"anidb_episode_ids":[105]}`, `"anidb_episode_ids":[105],"tmdb_movies":[1]}`, ErrInvalid},
-		{"a listed special past last", `{"kind":"regular","start":1,"end":1,"anidb_episode_ids":[900]`, `{"kind":"special","start":1,"end":1,"anidb_episode_ids":[900]`, ErrInvalid},
-		{"targets out of order", `{"season":1,"episode":3},{"season":1,"episode":4}`, `{"season":1,"episode":4},{"season":1,"episode":3}`, ErrInvalid},
-		{"a repeated target", `{"season":1,"episode":3},{"season":1,"episode":4}`, `{"season":1,"episode":3},{"season":1,"episode":3,"default":true}`, ErrInvalid},
-		{"targets out of order across series", `"episode_ids":[7101]}]}`, `"episode_ids":[7101]},{"season":0,"episode":2}]}`, ErrInvalid},
-		{"the same series, season and episode twice", `"tvdb":[{"series":11,"season":0,"episode":1,`, `"tvdb":[{"series":11,"season":0,"episode":1,"default":true},{"series":11,"season":0,"episode":1,`, ErrInvalid},
-		{"a target's series 0", `{"series":11,`, `{"series":0,`, ErrInvalid},
-		{"a target's series the row's tvdb_id", `{"series":11,`, `{"series":10,`, ErrInvalid},
-		{"a target's series a string", `{"series":11,`, `{"series":"11",`, ErrInvalid},
-		{"tvdb [] on a row with no tvdb_id", film, `"anidb_episode_ids":[900],"tvdb":[],"tmdb_movies":[30,31]}`, ErrInvalid},
-		{"a target without series on a row with no tvdb_id", film, `"anidb_episode_ids":[900],"tvdb":[{"season":1,"episode":1},{"series":12,"season":1,"episode":2}],"tmdb_movies":[30,31]}`, ErrInvalid},
-		{"episode 0", `{"season":1,"episode":3}`, `{"season":1,"episode":0}`, ErrInvalid},
-		{"a target without season", `{"season":1,"episode":3}`, `{"episode":3}`, ErrInvalid},
-		{"a target without episode", `{"season":1,"episode":3}`, `{"season":1}`, ErrInvalid},
-		{"season -1", `{"season":1,"episode":3}`, `{"season":-1,"episode":3}`, ErrInvalid},
-		{"default false", `{"season":2,"episode":1,"default":true}`, `{"season":2,"episode":1,"default":false}`, ErrInvalid},
-		{"fewer TVDB episode ids than episodes", `"episode_ids":[7001,7002]`, `"episode_ids":[7001]`, ErrInvalid},
-		{"more TVDB episode ids than episodes", `"episode_ids":[7001,7002]`, `"episode_ids":[7001,7002,7003]`, ErrInvalid},
-		{"no TVDB episode id", `"episode_ids":[7005]`, `"episode_ids":[]`, ErrInvalid},
-		{"a TVDB episode id of 0", `"episode_ids":[7001,7002]`, `"episode_ids":[7001,0]`, ErrInvalid},
-		{"a negative TVDB episode id", `"episode_ids":[7001,7002]`, `"episode_ids":[-7001,7002]`, ErrInvalid},
-		{"TVDB episode ids as strings", `"episode_ids":[7005]`, `"episode_ids":["7005"]`, ErrInvalid},
-		{"TVDB episode ids null", `"episode_ids":[7005]`, `"episode_ids":null`, ErrInvalid},
-		{"one TVDB episode with two ids", `"tvdb":[{"season":0,"episode":5}]`, `"tvdb":[{"season":0,"episode":5,"episode_ids":[7006]}]`, ErrInvalid},
-		{"one TVDB episode id on two TVDB episodes", `{"season":1,"episode":3}`, `{"season":1,"episode":3,"episode_ids":[7002]}`, ErrInvalid},
-		{"one TVDB episode id on two rows' episodes", `"tvdb":[{"season":2,"episode":1,"default":true}]`, `"tvdb":[{"season":2,"episode":1,"episode_ids":[7001,7010],"default":true}]`, ErrInvalid},
-		{"a row with only its id", `{"anidb_id":4,"type":"OVA"}`, `{"anidb_id":4}`, ErrInvalid},
-		{"a row with no anidb_id", `"anime":[{"anidb_id":1,`, `"anime":[{"type":"OVA","mal_ids":[9]},{"anidb_id":1,`, ErrInvalid},
-		{"tvdb_id 0", `"tvdb_id":10,"mal_ids"`, `"tvdb_id":0,"mal_ids"`, ErrInvalid},
-		{"tmdb_movies empty", `"tmdb_movies":[30,31]`, `"tmdb_movies":[]`, ErrInvalid},
-		{"tmdb_movies unsorted", `"tmdb_movies":[30,31]`, `"tmdb_movies":[31,30]`, ErrInvalid},
-		{"tmdb_movies repeated", `"tmdb_movies":[30,31]`, `"tmdb_movies":[30,30]`, ErrInvalid},
-		{"tmdb_movies with 0", `"tmdb_movies":[30,31]`, `"tmdb_movies":[0,31]`, ErrInvalid},
-		{"mal_ids empty", `"mal_ids":[3]`, `"mal_ids":[]`, ErrInvalid},
-		{"mal_ids unsorted", `"mal_ids":[3]`, `"mal_ids":[3,2]`, ErrInvalid},
-		{"mal_ids repeated", `"mal_ids":[3]`, `"mal_ids":[3,3]`, ErrInvalid},
-		{"mal_ids with 0", `"mal_ids":[3]`, `"mal_ids":[0]`, ErrInvalid},
-		{"an unknown type", `"type":"OVA"}`, `"type":"TV\n@x"}`, ErrInvalid},
-		{"an empty type", `"type":"OVA"}`, `"type":""}`, ErrInvalid},
-		{"entries out of AniList order", `{"anilist_id":2,`, `{"anilist_id":1,`, ErrInvalid},
-		{"an entry with no anilist_id", `{"anilist_id":1,"type":"TV",`, `{"type":"TV",`, ErrInvalid},
-		{"anilist_id 0", `{"anilist_id":3,`, `{"anilist_id":0,`, ErrInvalid},
-		{"ids not ascending", `"anidb":[1,2]`, `"anidb":[2,1]`, ErrInvalid},
-		{"empty ids", `"ids":{"anidb":[1,2]}`, `"ids":{}`, ErrInvalid},
-		{"empty ids.mal", `"ids":{"mal":[3]}`, `"ids":{"mal":[]}`, ErrInvalid},
-		{"ids.mal with 0", `"ids":{"mal":[3]}`, `"ids":{"mal":[0]}`, ErrInvalid},
-		{"ids.anidb with 0", `"anidb":[1,2]`, `"anidb":[0,2]`, ErrInvalid},
-		{"a part naming no row", `{"anidb_id":3,"kind":"regular"}`, `{"anidb_id":7,"kind":"regular"}`, ErrInvalid},
-		{"a part past last", `"kind":"special","start":1,"end":2}`, `"kind":"special","start":1,"end":5}`, ErrInvalid},
-		{"a part with only a start", `"kind":"special","start":1,"end":2}`, `"kind":"special","start":1}`, ErrInvalid},
-		{"a combined special", `"kind":"regular","combined":true`, `"kind":"special","combined":true`, ErrInvalid},
-		{"a combined range", `"kind":"regular","combined":true`, `"kind":"regular","start":1,"end":1,"combined":true`, ErrInvalid},
-		{"empty parts", `,"parts":[{"anidb_id":3,"kind":"regular"}]`, `,"parts":[]`, ErrInvalid},
-		{"a null member", `"type":"MOVIE",`, `"type":null,`, ErrInvalid},
-		{"a wrong JSON type", `"anidb_id":3,`, `"anidb_id":"3",`, ErrInvalid},
-		{"a fractional number", `"anidb_id":3,`, `"anidb_id":3.5,`, ErrInvalid},
-		{"an integer written with a fraction", `"anidb_id":3,`, `"anidb_id":3.0,`, ErrInvalid},
-		{"an integer written with an exponent", `"anidb_id":3,`, `"anidb_id":3e0,`, ErrInvalid},
-		{"an id the smallest int", `"anidb_id":3,`, `"anidb_id":` + strconv.Itoa(math.MinInt) + `,`, ErrInvalid},
-		{"an id past the int range", `"anidb_id":3,`, `"anidb_id":99999999999999999999,`, ErrInvalid},
-		{"a repeated key", `{"anidb_id":4,"type":"OVA"}`, `{"anidb_id":4,"type":"OVA","type":"TV"}`, ErrInvalid},
-		{"a case-folded repeated key", `{"anidb_id":4,"type":"OVA"}`, `{"anidb_id":4,"type":"OVA","TYPE":"TV"}`, ErrInvalid},
-		{"a key matching only case-insensitively", `{"anidb_id":4,"type":"OVA"}`, `{"ANIDB_ID":4,"type":"OVA"}`, ErrInvalid},
-		{"another licence", `"license":"ODbL-1.0"`, `"license":"MIT"`, ErrInvalid},
-		{"a number past the format's bound", `"last":{"regular":2}`, `"last":{"regular":1048577}`, ErrInvalid},
-		{"a TVDB run landing past the format's bound", `"tvdb":[{"season":2,"episode":1,"default":true}]`, `"tvdb":[{"season":2,"episode":1048576,"default":true}]`, ErrInvalid},
+		{"version 1", `"version":2`, `"version":1`, ErrVersion, "document is version 1"},
+		{"version 4", `"version":2`, `"version":4`, ErrVersion, "document is version 4"},
+		{
+			"precedence: version not first, the first member before a version that is not an integer",
+			`{"version":2,"generated_at":"2026-10-05T00:00:00Z",`, `{"generated_at":"2026-10-05T00:00:00Z","version":2,`, ErrNotDocument,
+			`the first member is "generated_at", not version`,
+		},
+		{"precedence: a member before version, the first member before a repeated version", `{"version":2,`, `{"x":3,"version":2,`, ErrNotDocument, `the first member is "x", not version`},
+		{"an integer member in version's place", `{"version":2,`, `{"x":2,`, ErrNotDocument, `the first member is "x", not version`},
+		{"version a string", `"version":2`, `"version":"2"`, ErrNotDocument, `version: "2" is not an integer`},
+		{"precedence: version null, null before version 0", `"version":2`, `"version":null`, ErrNotDocument, "version is null"},
+		{"version the smallest int", `"version":2`, `"version":` + minInt, ErrVersion, "document is version " + minInt},
+		{
+			"precedence: version past the int range, the int range before the version number", `"version":2`, `"version":99999999999999999999`, ErrNotDocument,
+			"version: 99999999999999999999 is outside this platform's int",
+		},
+		{"version written with a fraction", `"version":2`, `"version":2.0`, ErrNotDocument, "version: 2.0 is not written as an integer"},
+		{"a repeated version", tail, tail[:len(tail)-1] + `,"version":2}`, ErrNotDocument, `"version" is repeated`},
+		{"a case-folded repeated version", tail, tail[:len(tail)-1] + `,"Version":3}`, ErrNotDocument, `"Version" is repeated`},
+		{"a case-folded repeated table", tail, tail[:len(tail)-1] + `,"ANIME":[]}`, ErrNotDocument, `"ANIME" is repeated`},
+		{"a case-folded repeated generated_at", tail, tail[:len(tail)-1] + `,"Generated_At":"x"}`, ErrNotDocument, `"Generated_At" is repeated`},
+		{"an unknown member repeated case-folded", `{"version":2,`, `{"version":2,"future":1,"FUTURE":2,`, ErrNotDocument, `"FUTURE" is repeated`},
+		{"precedence: a repeated table, the repeat before the member order", tail, tail[:len(tail)-1] + `,"entries":[]}`, ErrNotDocument, `"entries" is repeated`},
+		{"generated_at not a time", `"generated_at":"2026-10-05T00:00:00Z"`, `"generated_at":"not-a-time"`, ErrInvalid, `generated_at "not-a-time" is not an RFC 3339 time in UTC`},
+		{
+			"generated_at not in UTC", `"generated_at":"2026-10-05T00:00:00Z"`, `"generated_at":"2026-10-05T02:00:00+02:00"`, ErrInvalid,
+			`generated_at "2026-10-05T02:00:00+02:00" is not an RFC 3339 time in UTC`,
+		},
+		{"generated_at a date only", `"generated_at":"2026-10-05T00:00:00Z"`, `"generated_at":"2026-10-05"`, ErrInvalid, `generated_at "2026-10-05" is not an RFC 3339 time in UTC`},
+		{
+			"generated_at at an unknown offset", `"generated_at":"2026-10-05T00:00:00Z"`, `"generated_at":"2026-10-05T00:00:00-00:00"`, ErrInvalid,
+			`generated_at "2026-10-05T00:00:00-00:00" is not an RFC 3339 time in UTC`,
+		},
+		{
+			"generated_at a leap second before 23:59", `"generated_at":"2026-10-05T00:00:00Z"`, `"generated_at":"2026-12-31T22:59:60Z"`, ErrInvalid,
+			`generated_at "2026-12-31T22:59:60Z" is not an RFC 3339 time in UTC`,
+		},
+		{
+			"generated_at on a day the month lacks", `"generated_at":"2026-10-05T00:00:00Z"`, `"generated_at":"2026-02-29T00:00:00Z"`, ErrInvalid,
+			`generated_at "2026-02-29T00:00:00Z" is not an RFC 3339 time in UTC`,
+		},
+		{
+			"generated_at with a signed hour", `"generated_at":"2026-10-05T00:00:00Z"`, `"generated_at":"2026-10-05T+1:00:00Z"`, ErrInvalid,
+			`generated_at "2026-10-05T+1:00:00Z" is not an RFC 3339 time in UTC`,
+		},
+		{"generated_at hour 24", `"generated_at":"2026-10-05T00:00:00Z"`, `"generated_at":"2026-10-05T24:00:00Z"`, ErrInvalid, `generated_at "2026-10-05T24:00:00Z" is not an RFC 3339 time in UTC`},
+		{"a table missing", `,"entries":[`, `,"rows":[`, ErrNotDocument, "a member of [generated_at sources attribution anime entries] is missing"},
+		{"tables out of order", anime + "," + entries, entries + "," + anime, ErrNotDocument, "anime is out of order"},
+		{"a table null", `"entries":[{"anilist_id":1`, `"entries":null,"x":[{"anilist_id":1`, ErrNotDocument, "entries is null"},
+		{"trailing data", tail, tail + ` {}`, ErrNotDocument, "after the document: jsonx: trailing data after top-level value"},
+		{"sources.mapping.revision empty", `"revision":"r"`, `"revision":""`, ErrInvalid, "sources.mapping.revision is empty or over 100 bytes"},
+		{"sources.mapping.revision of 101 bytes", `"revision":"r"`, `"revision":"` + strings.Repeat("r", 101) + `"`, ErrInvalid, "sources.mapping.revision is empty or over 100 bytes"},
+		{"sources.mapping.revision null", `"revision":"r"`, `"revision":null`, ErrInvalid, "sources.mapping.revision is null"},
+		{"precedence: sources.mapping without revision, missing before empty", `"mapping":{"revision":"r"}`, `"mapping":{}`, ErrInvalid, "sources.mapping.revision is missing"},
+		{"sources.anidb.titles_dump malformed", `"titles_dump":"2026-10-04"`, `"titles_dump":"2026-10-4"`, ErrInvalid, `sources.anidb.titles_dump "2026-10-4" is not a yyyy-mm-dd date`},
+		{
+			"sources.anidb.titles_dump a time", `"titles_dump":"2026-10-04"`, `"titles_dump":"2026-10-04T00:00:00Z"`, ErrInvalid,
+			`sources.anidb.titles_dump "2026-10-04T00:00:00Z" is not a yyyy-mm-dd date`,
+		},
+		{"sources.anidb.titles_dump impossible", `"titles_dump":"2026-10-04"`, `"titles_dump":"2026-02-30"`, ErrInvalid, `sources.anidb.titles_dump "2026-02-30" is not a yyyy-mm-dd date`},
+		{"a missing source", `"mapping":{"revision":"r"},`, ``, ErrInvalid, "sources.mapping is missing"},
+		{"a missing attribution member", `,"notice":"n"`, ``, ErrInvalid, "attribution.notice is missing"},
+		{"another licence", `"license":"ODbL-1.0"`, `"license":"MIT"`, ErrInvalid, `attribution licenses are "MIT" and "DbCL-1.0", want ODbL-1.0 and DbCL-1.0`},
+		{"anime out of order", row3 + "," + row4, row4 + "," + row3, ErrInvalid, "anime[3]: anidb_id 3 is not after 4"},
+		{"a run past last", `"last":{"regular":2}`, `"last":{"regular":1}`, ErrInvalid, "anime[1]: episodes[0] (regular 1-2): ends past last.regular 1"},
+		{"a run with no last", `"last":{"regular":2},`, ``, ErrInvalid, "anime[1]: episodes[0] (regular 1-2): ends past last.regular 0"},
+		{"runs out of order", `{"kind":"special","start":1,"end":1,`, `{"kind":"special","start":3,"end":3,`, ErrInvalid, "anime[0]: episodes[5] (special 2-2): is not after special 3-3"},
+		{"kinds out of order", cred1 + "," + oth1, oth1 + "," + cred1, ErrInvalid, "anime[0]: episodes[8] (credit 1-1): is not after other 1-1"},
+		{
+			"overlapping runs", `{"kind":"regular","start":3,"end":3,"anidb_episode_ids":[103]`, `{"kind":"regular","start":2,"end":3,"anidb_episode_ids":[102,103]`, ErrInvalid,
+			"anime[0]: episodes[1] (regular 2-3): is not after regular 1-2",
+		},
+		{"start after end", unl1, `{"kind":"regular","start":2,"end":1,"tvdb":[{"season":2`, ErrInvalid, "anime[1]: episodes[0] starts at 2 after its end 1"},
+		{"a run without start", unl1, `{"kind":"regular","end":2,"tvdb":[{"season":2`, ErrInvalid, "anime[1]: episodes[0] needs kind, start and end"},
+		{
+			"an unlisted run landing nowhere", oth1, `{"kind":"other","start":1,"end":1,"tvdb":[]}`, ErrInvalid,
+			"anime[0]: episodes[8] (other 1-1): lists no AniDB episode and states no landing, which no run says",
+		},
+		{
+			"an unlisted run with no landing on a row with no tvdb_id", `{"kind":"regular","start":1,"end":1,` + film, `{"kind":"regular","start":1,"end":1}`, ErrInvalid,
+			"anime[2]: episodes[0] (regular 1-1): lists no AniDB episode and states no landing, which no run says",
+		},
+		{"fewer ids than episodes", `"anidb_episode_ids":[101,102]`, `"anidb_episode_ids":[101]`, ErrInvalid, "anime[0]: episodes[0] has 1 AniDB episode ids for 2 episodes"},
+		{"more ids than episodes", `"anidb_episode_ids":[101,102]`, `"anidb_episode_ids":[101,102,103]`, ErrInvalid, "anime[0]: episodes[0] has 3 AniDB episode ids for 2 episodes"},
+		{"an id of 0", `"anidb_episode_ids":[101,102]`, `"anidb_episode_ids":[101,0]`, ErrInvalid, "anime[0]: episodes[0].anidb_episode_ids[1] is 0, below 1"},
+		{"an id the smallest int", `"anidb_episode_ids":[101,102]`, `"anidb_episode_ids":[101,` + minInt + `]`, ErrInvalid, "anime[0]: episodes[0].anidb_episode_ids[1] is " + minInt + ", below 1"},
+		{"an empty id list", `"anidb_episode_ids":[105]`, `"anidb_episode_ids":[]`, ErrInvalid, "anime[0]: episodes[3] has 0 AniDB episode ids for 1 episodes"},
+		{"ids as strings", `"anidb_episode_ids":[105]`, `"anidb_episode_ids":["105"]`, ErrInvalid, `anime[0]: episodes[3].anidb_episode_ids[0]: "105" is not an integer`},
+		{"ids on a row without AniDB's list", `,"episodes_listed":true`, ``, ErrInvalid, "anime[0]: episodes[0] (regular 1-2): lists AniDB episode ids on a row without episodes_listed"},
+		{"episodes_listed false", `"episodes_listed":true`, `"episodes_listed":false`, ErrInvalid, "anime[0]: episodes_listed is present and not true"},
+		{
+			"a run past last that states tvdb", `"anidb_episode_ids":[105]}`, `"anidb_episode_ids":[105],"tvdb":[{"season":1,"episode":5}]}`, ErrInvalid,
+			"anime[0]: episodes[3] (regular 5-5): ends past last.regular 4",
+		},
+		{"a run past last that states tmdb_movies", `"anidb_episode_ids":[105]}`, `"anidb_episode_ids":[105],"tmdb_movies":[1]}`, ErrInvalid, "anime[0]: episodes[3] (regular 5-5): ends past last.regular 4"},
+		{
+			"a listed special past last", `{"kind":"regular","start":1,"end":1,"anidb_episode_ids":[900]`, `{"kind":"special","start":1,"end":1,"anidb_episode_ids":[900]`, ErrInvalid,
+			"anime[2]: episodes[0] (special 1-1): ends past last.special 0",
+		},
+		{
+			"targets out of order", `{"season":1,"episode":3},{"season":1,"episode":4}`, `{"season":1,"episode":4},{"season":1,"episode":3}`, ErrInvalid,
+			"anime[0]: episodes[1] (regular 3-3): tvdb[1] is not after the target before it",
+		},
+		{
+			"a repeated target", `{"season":1,"episode":3},{"season":1,"episode":4}`, `{"season":1,"episode":3},{"season":1,"episode":3,"default":true}`, ErrInvalid,
+			"anime[0]: episodes[1] (regular 3-3): tvdb[1] is not after the target before it",
+		},
+		{
+			"targets out of order across series", `"episode_ids":[7101]}]}`, `"episode_ids":[7101]},{"season":0,"episode":2}]}`, ErrInvalid,
+			"anime[0]: episodes[6] (special 4-4): tvdb[1] is not after the target before it",
+		},
+		{
+			"the same series, season and episode twice", `"tvdb":[{"series":11,"season":0,"episode":1,`, `"tvdb":[{"series":11,"season":0,"episode":1,"default":true},{"series":11,"season":0,"episode":1,`, ErrInvalid,
+			"anime[0]: episodes[6] (special 4-4): tvdb[1] is not after the target before it",
+		},
+		{"a target's series 0", `{"series":11,`, `{"series":0,`, ErrInvalid, "anime[0]: episodes[6].tvdb[0].series is 0, below 1"},
+		{"a target's series the row's tvdb_id", `{"series":11,`, `{"series":10,`, ErrInvalid, "anime[0]: episodes[6] (special 4-4): tvdb[0] names series 10, the row's tvdb_id"},
+		{"a target's series a string", `{"series":11,`, `{"series":"11",`, ErrInvalid, `anime[0]: episodes[6].tvdb[0].series: "11" is not an integer`},
+		{"tvdb [] on a row with no tvdb_id", film, `"anidb_episode_ids":[900],"tvdb":[],"tmdb_movies":[30,31]}`, ErrInvalid, "anime[2]: episodes[0] (regular 1-1): states tvdb [] on a row with no tvdb_id"},
+		{
+			"a target without series on a row with no tvdb_id", film, `"anidb_episode_ids":[900],"tvdb":[{"season":1,"episode":1},{"series":12,"season":1,"episode":2}],"tmdb_movies":[30,31]}`, ErrInvalid,
+			"anime[2]: episodes[0] (regular 1-1): tvdb[0] names no series on a row with no tvdb_id",
+		},
+		{"precedence: episode 0, below 1 before no episode", `{"season":1,"episode":3}`, `{"season":1,"episode":0}`, ErrInvalid, "anime[0]: episodes[1].tvdb[0].episode is 0, below 1"},
+		{"a target without season", `{"season":1,"episode":3}`, `{"episode":3}`, ErrInvalid, "anime[0]: episodes[1].tvdb[0] needs season and episode"},
+		{"a target without episode", `{"season":1,"episode":3}`, `{"season":1}`, ErrInvalid, "anime[0]: episodes[1].tvdb[0] needs season and episode"},
+		{"precedence: season -1, below 0 before no season", `{"season":1,"episode":3}`, `{"season":-1,"episode":3}`, ErrInvalid, "anime[0]: episodes[1].tvdb[0].season is -1, below 0"},
+		{"season null", `{"season":1,"episode":3}`, `{"season":null,"episode":3}`, ErrInvalid, "anime[0]: episodes[1].tvdb[0].season is null"},
+		{"default false", `{"season":2,"episode":1,"default":true}`, `{"season":2,"episode":1,"default":false}`, ErrInvalid, "anime[1]: episodes[0].tvdb[0].default is present and not true"},
+		{"fewer TVDB episode ids than episodes", `"episode_ids":[7001,7002]`, `"episode_ids":[7001]`, ErrInvalid, "anime[0]: episodes[0].tvdb[0] has 1 TVDB episode ids for 2 episodes"},
+		{"more TVDB episode ids than episodes", `"episode_ids":[7001,7002]`, `"episode_ids":[7001,7002,7003]`, ErrInvalid, "anime[0]: episodes[0].tvdb[0] has 3 TVDB episode ids for 2 episodes"},
+		{"no TVDB episode id", `"episode_ids":[7005]`, `"episode_ids":[]`, ErrInvalid, "anime[0]: episodes[4].tvdb[0] has 0 TVDB episode ids for 1 episodes"},
+		{"a TVDB episode id of 0", `"episode_ids":[7001,7002]`, `"episode_ids":[7001,0]`, ErrInvalid, "anime[0]: episodes[0].tvdb[0].episode_ids[1] is 0, below 1"},
+		{"a negative TVDB episode id", `"episode_ids":[7001,7002]`, `"episode_ids":[-7001,7002]`, ErrInvalid, "anime[0]: episodes[0].tvdb[0].episode_ids[0] is -7001, below 1"},
+		{"TVDB episode ids as strings", `"episode_ids":[7005]`, `"episode_ids":["7005"]`, ErrInvalid, `anime[0]: episodes[4].tvdb[0].episode_ids[0]: "7005" is not an integer`},
+		{"TVDB episode ids null", `"episode_ids":[7005]`, `"episode_ids":null`, ErrInvalid, "anime[0]: episodes[4].tvdb[0].episode_ids is null"},
+		{
+			"one TVDB episode with two ids", `"tvdb":[{"season":0,"episode":5}]`, `"tvdb":[{"season":0,"episode":5,"episode_ids":[7006]}]`, ErrInvalid,
+			"anime[0]: episodes[8].tvdb[0]: TVDB 10 S0E5 has the episode ids 7005 and 7006",
+		},
+		{
+			"one TVDB episode id on two TVDB episodes", `{"season":1,"episode":3}`, `{"season":1,"episode":3,"episode_ids":[7002]}`, ErrInvalid,
+			"anime[0]: episodes[1].tvdb[0]: TVDB episode id 7002 names TVDB 10 S1E2 and TVDB 10 S1E3",
+		},
+		{
+			"one TVDB episode id on two rows' episodes", `"tvdb":[{"season":2,"episode":1,"default":true}]`, `"tvdb":[{"season":2,"episode":1,"episode_ids":[7001,7010],"default":true}]`, ErrInvalid,
+			"anime[1]: episodes[0].tvdb[0]: TVDB episode id 7001 names TVDB 10 S1E1 and TVDB 10 S2E1",
+		},
+		{"a row with only its id", row4, `{"anidb_id":4}`, ErrInvalid, "anime[3]: the row carries nothing besides anidb_id"},
+		{"a row with no anidb_id", `"anime":[{"anidb_id":1,`, `"anime":[{"type":"OVA","mal_ids":[9]},{"anidb_id":1,`, ErrInvalid, "anime[0]: anidb_id is missing"},
+		{"tvdb_id 0", row4, `{"anidb_id":4,"type":"OVA","tvdb_id":0}`, ErrInvalid, "anime[3]: tvdb_id is 0, below 1"},
+		{"precedence: last null, null before empty", row4, `{"anidb_id":4,"type":"OVA","last":null}`, ErrInvalid, "anime[3]: last is null"},
+		{"an empty last", row4, `{"anidb_id":4,"type":"OVA","last":{}}`, ErrInvalid, "anime[3]: last is empty"},
+		{"an empty run list", row4, `{"anidb_id":4,"type":"OVA","episodes":[]}`, ErrInvalid, "anime[3]: episodes is empty"},
+		{"tmdb_movies empty", `"tmdb_movies":[30,31]`, `"tmdb_movies":[]`, ErrInvalid, "anime[2]: episodes[0].tmdb_movies is empty"},
+		{"tmdb_movies unsorted", `"tmdb_movies":[30,31]`, `"tmdb_movies":[31,30]`, ErrInvalid, "anime[2]: episodes[0].tmdb_movies is not ascending and unique at 1"},
+		{"tmdb_movies repeated", `"tmdb_movies":[30,31]`, `"tmdb_movies":[30,30]`, ErrInvalid, "anime[2]: episodes[0].tmdb_movies is not ascending and unique at 1"},
+		{"tmdb_movies with 0", `"tmdb_movies":[30,31]`, `"tmdb_movies":[0,31]`, ErrInvalid, "anime[2]: episodes[0].tmdb_movies[0] is 0, below 1"},
+		{"mal_ids empty", `"mal_ids":[3]`, `"mal_ids":[]`, ErrInvalid, "anime[2]: mal_ids is empty"},
+		{"mal_ids unsorted", `"mal_ids":[3]`, `"mal_ids":[3,2]`, ErrInvalid, "anime[2]: mal_ids is not ascending and unique at 1"},
+		{"mal_ids repeated", `"mal_ids":[3]`, `"mal_ids":[3,3]`, ErrInvalid, "anime[2]: mal_ids is not ascending and unique at 1"},
+		{"mal_ids with 0", `"mal_ids":[3]`, `"mal_ids":[0]`, ErrInvalid, "anime[2]: mal_ids[0] is 0, below 1"},
+		{"an id past the int range", `"mal_ids":[3]`, `"mal_ids":[99999999999999999999]`, ErrInvalid, "anime[2]: mal_ids[0]: 99999999999999999999 is outside this platform's int"},
+		{"an unknown type", `"type":"OVA"}`, `"type":"TV\n@x"}`, ErrInvalid, `anime[3]: type "TV\n@x" is not a type`},
+		{"an empty type", `"type":"OVA"}`, `"type":""}`, ErrInvalid, `anime[3]: type "" is not a type`},
+		{"a null member", `"type":"MOVIE",`, `"type":null,`, ErrInvalid, "anime[2]: type is null"},
+		{"a wrong JSON type", `"anidb_id":3,`, `"anidb_id":"3",`, ErrInvalid, `anime[2]: anidb_id: "3" is not an integer`},
+		{"a fractional number", `"anidb_id":3,`, `"anidb_id":3.5,`, ErrInvalid, "anime[2]: anidb_id: 3.5 is not written as an integer"},
+		{"an integer written with a fraction", `"anidb_id":3,`, `"anidb_id":3.0,`, ErrInvalid, "anime[2]: anidb_id: 3.0 is not written as an integer"},
+		{"an integer written with an exponent", `"anidb_id":3,`, `"anidb_id":3e0,`, ErrInvalid, "anime[2]: anidb_id: 3e0 is not written as an integer"},
+		{"a repeated key", row4, `{"anidb_id":4,"type":"OVA","type":"TV"}`, ErrInvalid, `anime[3]: jsonx: duplicate object key: "type"`},
+		{"a case-folded repeated key", row4, `{"anidb_id":4,"type":"OVA","TYPE":"TV"}`, ErrInvalid, `anime[3]: jsonx: duplicate object key: "TYPE"`},
+		{"a key matching only case-insensitively", `{"anilist_id":1,"type":"TV",`, `{"ANILIST_ID":1,"type":"TV",`, ErrInvalid, "entries[0]: anilist_id is missing"},
+		{"a number past the format's bound", `"last":{"regular":2}`, `"last":{"regular":1048577}`, ErrInvalid, "anime[1]: last.regular is 1048577, above 1048576"},
+		{
+			"a TVDB run landing past the format's bound", `"tvdb":[{"season":2,"episode":1,"default":true}]`, `"tvdb":[{"season":2,"episode":1048576,"default":true}]`, ErrInvalid,
+			"anime[1]: episodes[0].tvdb[0] lands episode 2 on target episode 1048577, above 1048576",
+		},
 		{
 			"a listed run split in two",
 			`{"kind":"regular","start":1,"end":2,"anidb_episode_ids":[101,102],"tvdb":[{"season":1,"episode":1,"episode_ids":[7001,7002]}]}`,
 			`{"kind":"regular","start":1,"end":1,"anidb_episode_ids":[101],"tvdb":[{"season":1,"episode":1,"episode_ids":[7001]}]},` +
 				`{"kind":"regular","start":2,"end":2,"anidb_episode_ids":[102],"tvdb":[{"season":1,"episode":2,"episode_ids":[7002]}]}`,
-			ErrInvalid,
+			ErrInvalid, "anime[0]: episodes[1] (regular 2-2): continues regular 1-1, so the two are one run",
 		},
 		{
 			"an unlisted run split in two",
 			`{"kind":"regular","start":1,"end":2,"tvdb":[{"season":2,"episode":1,"default":true}]}`,
 			`{"kind":"regular","start":1,"end":1,"tvdb":[{"season":2,"episode":1,"default":true}]},{"kind":"regular","start":2,"end":2,"tvdb":[{"season":2,"episode":2,"default":true}]}`,
-			ErrInvalid,
+			ErrInvalid, "anime[1]: episodes[1] (regular 2-2): continues regular 1-1, so the two are one run",
 		},
 		{
 			"a run on another series with its movies split in two",
 			special4,
 			`{"kind":"special","start":3,"end":3,"anidb_episode_ids":[203],"tvdb":[{"series":11,"season":0,"episode":1,"episode_ids":[7100]}],"tmdb_movies":[9]},` +
 				`{"kind":"special","start":4,"end":4,"anidb_episode_ids":[204],"tvdb":[{"series":11,"season":0,"episode":2,"episode_ids":[7101]}],"tmdb_movies":[9]}`,
-			ErrInvalid,
+			ErrInvalid, "anime[0]: episodes[7] (special 4-4): continues special 3-3, so the two are one run",
 		},
+		{"entries out of AniList order", entry1 + "," + entry2, entry2 + "," + entry1, ErrInvalid, "entries[1]: AniList 1 is not after 2"},
+		{"a repeated AniList id", `{"anilist_id":2,`, `{"anilist_id":1,`, ErrInvalid, "entries[1]: AniList 1 is not after 1"},
+		{"an entry with no anilist_id", `{"anilist_id":1,"type":"TV",`, `{"type":"TV",`, ErrInvalid, "entries[0]: anilist_id is missing"},
+		{"precedence: anilist_id 0, below 1 before no anilist_id", `{"anilist_id":3,`, `{"anilist_id":0,`, ErrInvalid, "entries[2]: anilist_id is 0, below 1"},
+		{"ids not ascending", `"anidb":[1,2]`, `"anidb":[2,1]`, ErrInvalid, "entries[2]: ids.anidb is not ascending and unique at 1"},
+		{"empty ids", `"ids":{"anidb":[1,2]}`, `"ids":{}`, ErrInvalid, "entries[2]: ids is empty"},
+		{"empty ids.mal", `"ids":{"mal":[3]}`, `"ids":{"mal":[]}`, ErrInvalid, "entries[3]: ids.mal is empty"},
+		{"ids.mal with 0", `"ids":{"mal":[3]}`, `"ids":{"mal":[0]}`, ErrInvalid, "entries[3]: ids.mal[0] is 0, below 1"},
+		{"ids.anidb with 0", `"anidb":[1,2]`, `"anidb":[0,2]`, ErrInvalid, "entries[2]: ids.anidb[0] is 0, below 1"},
+		{"a part naming no row", `{"anidb_id":3,"kind":"regular"}`, `{"anidb_id":7,"kind":"regular"}`, ErrInvalid, "entries[3]: parts[0]: names AniDB 7, which has no anime row"},
+		{"a part with no kind", `{"anidb_id":3,"kind":"regular"}`, `{"anidb_id":3}`, ErrInvalid, "entries[3]: parts[0] needs anidb_id and kind"},
+		{"an unknown kind", `{"anidb_id":3,"kind":"regular"}`, `{"anidb_id":3,"kind":"trailer"}`, ErrInvalid, `entries[3]: parts[0].kind "trailer" is not a kind`},
+		{"a part past last", part3, `"kind":"special","start":1,"end":5}`, ErrInvalid, "entries[1]: parts[0]: ends at special 5, past AniDB 1's last 4"},
+		{"a part with only an end", part3, `"kind":"special","end":2}`, ErrInvalid, "entries[1]: parts[0] has one of start and end"},
+		{"a part starting after its end", part3, `"kind":"special","start":2,"end":1}`, ErrInvalid, "entries[1]: parts[0] starts at 2 after its end 1"},
+		{"a combined special", `"kind":"regular","combined":true`, `"kind":"special","combined":true`, ErrInvalid, "entries[4]: parts[0] is combined, so it is regular with no range"},
+		{"a combined range", `"kind":"regular","combined":true`, `"kind":"regular","start":1,"end":1,"combined":true`, ErrInvalid, "entries[4]: parts[0] is combined, so it is regular with no range"},
+		{"empty parts", `,"parts":[{"anidb_id":3,"kind":"regular"}]`, `,"parts":[]`, ErrInvalid, "entries[3]: parts is empty"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if !strings.Contains(good, tc.old) {
-				t.Fatalf("Setup: the sample lacks %q", tc.old)
-			}
-			body := strings.Replace(good, tc.old, tc.new, 1)
-			doc, err := Decode(strings.NewReader(body), DefaultLimits())
-			if !errors.Is(err, tc.want) || doc != nil {
-				t.Errorf("Decode = %v, %v; want %v", doc, err, tc.want)
+			doc, err := decodeEdit(t, good, [2]string{tc.old, tc.new})
+			if !errors.Is(err, tc.want) || doc != nil || !strings.Contains(err.Error(), tc.says) {
+				t.Errorf("Decode = %v, %v; want %v saying %q", doc, err, tc.want, tc.says)
 			}
 		})
 	}
@@ -350,10 +437,10 @@ func TestIntOf(t *testing.T) {
 }
 
 // An empty, truncated or unreadable body matches no sentinel, so a caller
-// can retry it.
-// Decode's class depends on whether the stream is whole: a body cut or
-// failing anywhere is a plain error, a complete body of the wrong shape a
-// refusal.
+// can retry it, unless what Decode read before the stream ended is already
+// refused, such as a version it does not read. A complete body of the
+// wrong shape is a refusal. Each case also checks the words that say what
+// failed where.
 func TestDecodeErrorClasses(t *testing.T) {
 	good := encodeSample(t)
 	cutAfter := func(s string) string { return good[:strings.Index(good, s)+len(s)] }
@@ -361,34 +448,37 @@ func TestDecodeErrorClasses(t *testing.T) {
 		return io.MultiReader(strings.NewReader(s), iotest.ErrReader(io.ErrClosedPipe))
 	}
 	for _, tc := range []struct {
-		r    io.Reader
-		want error
-		name string
-		lim  Limits
+		r          io.Reader
+		want       error
+		name, says string
+		lim        Limits
 	}{
-		{name: "empty", r: strings.NewReader("")},
-		{name: "an open brace", r: strings.NewReader("{")},
-		{name: "an open brace and a space", r: strings.NewReader("{ ")},
-		{name: "a cut after version", r: strings.NewReader(`{"version":2`)},
-		{name: "a cut after version's comma", r: strings.NewReader(`{"version":2,`)},
-		{name: "a cut after sources", r: strings.NewReader(cutAfter(`"sources"`))},
-		{name: "a cut halfway", r: strings.NewReader(good[:len(good)/2])},
-		{name: "a cut mid-rune", r: iotest.OneByteReader(strings.NewReader(cutAfter(`"notice":"`) + "\xe7\xbf"))},
-		{name: "a read error after the brace", r: failing("{")},
-		{name: "a read error after version", r: failing(`{"version":2`)},
-		{name: "a read error mid-document", r: failing(good[:100])},
-		{name: "a read error after the document", r: failing(good)},
-		{name: "an empty object", r: strings.NewReader("{}"), want: ErrNotDocument},
-		{name: "version alone", r: strings.NewReader(`{"version":2}`), want: ErrNotDocument},
-		{name: "no entries", r: strings.NewReader(good[:strings.Index(good, `,"entries"`)] + "}"), want: ErrNotDocument},
-		{name: "an array", r: strings.NewReader("[1]"), want: ErrNotDocument},
-		{name: "null", r: strings.NewReader("null"), want: ErrNotDocument},
-		{name: "one byte over the cap", r: strings.NewReader(good), lim: Limits{MaxDocumentBytes: int64(len(good)) - 1}, want: ErrTooLarge},
+		{name: "empty", r: strings.NewReader(""), says: "body is empty"},
+		{name: "an open brace", r: strings.NewReader("{"), says: "document key: document truncated"},
+		{name: "an open brace and a space", r: strings.NewReader("{ "), says: "document key: document truncated"},
+		{name: "a cut after version", r: strings.NewReader(`{"version":2`), says: "document key: document truncated"},
+		{name: "a cut after version's comma", r: strings.NewReader(`{"version":2,`), says: "document key: document truncated"},
+		{name: "a cut after sources", r: strings.NewReader(cutAfter(`"sources"`)), says: "sources: document truncated"},
+		{name: "a cut inside a row", r: strings.NewReader(cutAfter(`"anime":[{"anidb_id":1,`)), says: "anime[0]: document truncated"},
+		{name: "a cut mid-rune", r: iotest.OneByteReader(strings.NewReader(cutAfter(`"notice":"`) + "\xe7\xbf")), says: "attribution: document truncated"},
+		{name: "a read error after the brace", r: failing("{"), says: "document key: " + io.ErrClosedPipe.Error()},
+		{name: "a read error after version", r: failing(`{"version":2`), says: "version: " + io.ErrClosedPipe.Error()},
+		{name: "a read error mid-document", r: failing(cutAfter(`"mapping":{`)), says: "sources: " + io.ErrClosedPipe.Error()},
+		{name: "a read error after the document", r: failing(good), says: "after the document: jsonx: trailing data after top-level value: " + io.ErrClosedPipe.Error()},
+		{name: "an empty object", r: strings.NewReader("{}"), want: ErrNotDocument, says: "document is empty"},
+		{name: "version alone", r: strings.NewReader(`{"version":2}`), want: ErrNotDocument, says: "a member of [generated_at sources attribution anime entries] is missing"},
+		{name: "no entries", r: strings.NewReader(good[:strings.Index(good, `,"entries"`)] + "}"), want: ErrNotDocument, says: "a member of [generated_at sources attribution anime entries] is missing"},
+		{name: "an array", r: strings.NewReader("[1]"), want: ErrNotDocument, says: "document: jsonx: expected '{', got '['"},
+		{name: "null", r: strings.NewReader("null"), want: ErrNotDocument, says: "document is null"},
+		{
+			name: "one byte over the cap", r: strings.NewReader(good), lim: Limits{MaxDocumentBytes: int64(len(good)) - 1}, want: ErrTooLarge,
+			says: fmt.Sprintf("document over %d bytes", len(good)-1),
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			doc, err := Decode(tc.r, tc.lim)
-			if err == nil || doc != nil || Refusal(err) != tc.want {
-				t.Errorf("Decode = %v, %v; want an error Refusal reads as %v", doc, err, tc.want)
+			if err == nil || doc != nil || Refusal(err) != tc.want || !strings.Contains(err.Error(), tc.says) {
+				t.Errorf("Decode = %v, %v; want an error Refusal reads as %v, saying %q", doc, err, tc.want, tc.says)
 			}
 		})
 	}
@@ -525,9 +615,9 @@ func TestDecodeLimits(t *testing.T) {
 	}
 }
 
-// addEpisodes refuses a sum past limit without wrapping past an int: on a
-// 32-bit int 4,096 parts of 1<<20 episodes would wrap.
-func TestAddEpisodesCannotWrap(t *testing.T) {
+// episodeBudget.add refuses a sum past the limit without wrapping past an
+// int: on a 32-bit int 4,096 parts of 1<<20 episodes would wrap.
+func TestEpisodeBudgetCannotWrap(t *testing.T) {
 	for _, tc := range []struct {
 		name            string
 		named, n, limit int
@@ -542,8 +632,9 @@ func TestAddEpisodesCannotWrap(t *testing.T) {
 		{"a sum past a 32-bit int", math.MaxInt32 - 5, 1 << 20, math.MaxInt32, math.MaxInt32 - 5, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got, ok := addEpisodes(tc.named, tc.n, tc.limit); got != tc.want || ok != tc.ok {
-				t.Errorf("addEpisodes(%d, %d, %d) = %d, %t; want %d, %t", tc.named, tc.n, tc.limit, got, ok, tc.want, tc.ok)
+			b := episodeBudget{named: tc.named, limit: tc.limit}
+			if ok := b.add(tc.n); b.named != tc.want || ok != tc.ok {
+				t.Errorf("episodeBudget{named: %d, limit: %d}.add(%d) = %t, named %d; want %t, named %d", tc.named, tc.limit, tc.n, ok, b.named, tc.ok, tc.want)
 			}
 		})
 	}
@@ -585,33 +676,6 @@ func TestDecodeIgnoresUnknownMembers(t *testing.T) {
 	}
 	if !reflect.DeepEqual(doc, sample()) {
 		t.Errorf("Decode read an unknown member into the document: %+v", doc)
-	}
-}
-
-// A refusal of a TVDB episode id names the run and target that break the
-// rule.
-func TestDecodeIDRefusalsNameTheTarget(t *testing.T) {
-	good := encodeSample(t)
-	for _, tc := range []struct{ name, old, new, says string }{
-		{
-			"one TVDB episode with two ids", `"tvdb":[{"season":0,"episode":5}]`, `"tvdb":[{"season":0,"episode":5,"episode_ids":[7006]}]`,
-			"anime[0]: episodes[8].tvdb[0]: TVDB 10 S0E5 has the episode ids 7005 and 7006",
-		},
-		{
-			"one TVDB episode id on two TVDB episodes", `{"season":1,"episode":3}`, `{"season":1,"episode":3,"episode_ids":[7002]}`,
-			"anime[0]: episodes[1].tvdb[0]: TVDB episode id 7002 names TVDB 10 S1E2 and TVDB 10 S1E3",
-		},
-		{
-			"one TVDB episode id on two rows' episodes", `"tvdb":[{"season":2,"episode":1,"default":true}]`, `"tvdb":[{"season":2,"episode":1,"episode_ids":[7001,7010],"default":true}]`,
-			"anime[1]: episodes[0].tvdb[0]: TVDB episode id 7001 names TVDB 10 S1E1 and TVDB 10 S2E1",
-		},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			doc, err := Decode(strings.NewReader(strings.Replace(good, tc.old, tc.new, 1)), DefaultLimits())
-			if !errors.Is(err, ErrInvalid) || doc != nil || !strings.Contains(err.Error(), tc.says) {
-				t.Errorf("Decode = %v, %v; want ErrInvalid saying %q", doc, err, tc.says)
-			}
-		})
 	}
 }
 

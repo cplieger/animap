@@ -162,9 +162,9 @@ func compare(prevPath string, acceptShrink bool, v *verdict) error {
 	}
 	v.Changed = v.ContentHash != v.PreviousHash
 	if v.PreviousCensus != nil {
-		err = mapread.CheckShrink(*v.PreviousCensus, v.Census, acceptShrink)
+		err = v.Census.CheckShrink(*v.PreviousCensus, acceptShrink)
 	} else {
-		err = mapread.CheckFloors(release.Floors, v.Census)
+		err = v.Census.CheckFloors(release.Floors)
 	}
 	if err != nil {
 		return fmt.Errorf("verify: %w", err)

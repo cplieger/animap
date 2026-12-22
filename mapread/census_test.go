@@ -3,6 +3,8 @@ package mapread
 import (
 	"encoding/json"
 	"errors"
+	"math"
+	"math/big"
 	"reflect"
 	"slices"
 	"testing"
@@ -174,7 +176,7 @@ func TestCheckShrink(t *testing.T) {
 					if tc.wantFailed {
 						want = &ShrinkError{Population: name, Was: tc.prev, Now: tc.cur, Extinct: tc.extinct}
 					}
-					wantShrink(t, CheckShrink(prev, cur, tc.accept), want)
+					wantShrink(t, cur.CheckShrink(prev, tc.accept), want)
 				})
 			}
 		})
@@ -188,28 +190,43 @@ func TestCheckShrinkNamesTheFirstFailingPopulation(t *testing.T) {
 		for _, name := range names[i:] {
 			cur = with(t, cur, name, 50)
 		}
-		wantShrink(t, CheckShrink(filled(100), cur, false), &ShrinkError{Population: first, Was: 100, Now: 50})
+		wantShrink(t, cur.CheckShrink(filled(100), false), &ShrinkError{Population: first, Was: 100, Now: 50})
 	}
 	// Extinction later in field order wins over a partial shrink the
 	// override accepts earlier.
 	cur := with(t, with(t, filled(100), "entries", 50), "anidb_episode_ids", 0)
-	wantShrink(t, CheckShrink(filled(100), cur, true), &ShrinkError{Population: "anidb_episode_ids", Was: 100, Now: 0, Extinct: true})
+	wantShrink(t, cur.CheckShrink(filled(100), true), &ShrinkError{Population: "anidb_episode_ids", Was: 100, Now: 0, Extinct: true})
+}
+
+// A count near the int's top is judged without wrapping: an unchanged count
+// passes, and so does the least count that keeps KeepPercent, computed apart
+// in big integers, while one fewer fails. A hundredfold of MaxInt/95 wraps
+// and its 90-fold does not, on 32- and 64-bit ints alike.
+func TestCheckShrinkNearTheIntTop(t *testing.T) {
+	for _, was := range []int{math.MaxInt / 95, math.MaxInt} {
+		least := new(big.Int).Mul(big.NewInt(int64(was)), big.NewInt(KeepPercent))
+		n := int(least.Add(least, big.NewInt(99)).Quo(least, big.NewInt(100)).Int64())
+		prev := filled(was)
+		wantShrink(t, filled(was).CheckShrink(prev, false), nil)
+		wantShrink(t, filled(n).CheckShrink(prev, false), nil)
+		wantShrink(t, filled(n-1).CheckShrink(prev, false), &ShrinkError{Population: "entries", Was: was, Now: n - 1})
+	}
 }
 
 func TestCheckFloors(t *testing.T) {
 	floors := Census{Entries: 10000, EntriesWithParts: 6500, RowsOnTVDB: 3500, EpisodesOnTVDB: 70000, EpisodesWithMovies: 1400, AniDBEpisodeIDs: 145000}
-	wantShrink(t, CheckFloors(floors, floors), nil)
-	wantShrink(t, CheckFloors(floors, filled(1_000_000)), nil)
-	wantShrink(t, CheckFloors(Census{}, Census{}), nil)
+	wantShrink(t, floors.CheckFloors(floors), nil)
+	wantShrink(t, filled(1_000_000).CheckFloors(floors), nil)
+	wantShrink(t, Census{}.CheckFloors(Census{}), nil)
 	for i, name := range censusTags(t) {
 		floor := populations[i].of(&floors)
 		t.Run(name, func(t *testing.T) {
-			wantShrink(t, CheckFloors(floors, with(t, floors, name, floor-1)), &ShrinkError{Population: name, Was: floor, Now: floor - 1, Floor: true})
-			wantShrink(t, CheckFloors(floors, with(t, floors, name, 0)), &ShrinkError{Population: name, Was: floor, Now: 0, Floor: true, Extinct: true})
+			wantShrink(t, with(t, floors, name, floor-1).CheckFloors(floors), &ShrinkError{Population: name, Was: floor, Now: floor - 1, Floor: true})
+			wantShrink(t, with(t, floors, name, 0).CheckFloors(floors), &ShrinkError{Population: name, Was: floor, Now: 0, Floor: true, Extinct: true})
 		})
 	}
 	all := with(t, with(t, floors, "rows_on_tvdb", 1), "episodes_with_movies", 1)
-	wantShrink(t, CheckFloors(floors, all), &ShrinkError{Population: "rows_on_tvdb", Was: 3500, Now: 1, Floor: true})
+	wantShrink(t, all.CheckFloors(floors), &ShrinkError{Population: "rows_on_tvdb", Was: 3500, Now: 1, Floor: true})
 }
 
 func TestShrinkErrorText(t *testing.T) {
