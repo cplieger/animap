@@ -43,15 +43,15 @@ func placedID(series, season, episode, id int) Placement {
 	return p
 }
 
-// sample is a small valid document: two anime on one TVDB series, one of
-// them with AniDB's list (a gap at special 3, regular 5 listed past last,
+// sample is a small valid version 2 document: two anime on one TVDB
+// series, one of them with AniDB's list (a gap at special 3, regular 5 listed past last,
 // a special on another series, two specials that are movies, an other
 // episode a row names that AniDB does not list, and TVDB episode ids on
 // three targets, one of them on a slot another target shares without
 // them), a listed film, and entries of every part shape.
 func sample() *Document {
 	return &Document{
-		Version:     Version,
+		Version:     2,
 		GeneratedAt: "2026-10-05T00:00:00Z",
 		Sources:     Sources{Mapping: MappingSource{Revision: "r"}, AniDB: AniDBSource{TitlesDump: "2026-10-04"}},
 		Attribution: Attribution{License: "ODbL-1.0", LicenseURL: "u", ContentsLicense: "DbCL-1.0", ContentsLicenseURL: "u", Notice: "n"},
@@ -121,10 +121,12 @@ func checkStatement(t *testing.T, where string, st *Statement) {
 	}
 }
 
-// checkEpisode fails t when ref's Episode is not closed: its statement in
-// its states with every placement on a series and its TVDB episode id 0 or
-// naming it, an id exactly when Listed, false for a ref naming no episode
-// and nothing beside false.
+// checkEpisode fails t when ref's Episode is not closed: each statement in
+// its states, every placement on a series or show with an episode id
+// naming it (or 0, on TVDB only), a TMDB TV statement (Unstated too) on
+// each true answer of a version 3 index and none on version 2, a positive
+// id when Listed and 0 otherwise, false for a kind not one of the six or a
+// number below 1, and nothing beside false.
 func checkEpisode(t *testing.T, x *Index, ref Ref) {
 	t.Helper()
 	ep, ok := x.Episode(ref)
@@ -132,8 +134,20 @@ func checkEpisode(t *testing.T, x *Index, ref Ref) {
 	switch {
 	case ok && (ref.Kind.order() < 0 || ref.Number < 1):
 		t.Errorf("%s: true for a reference naming no episode: %+v", where, ep)
-	case !ok && (ep.TVDB != nil || ep.TMDBMovies != nil || ep.Listing != ListingUnknown || ep.ID != 0):
+	case !ok && (ep.TVDB != nil || ep.TMDBTV != nil || ep.TMDBMovies != nil || ep.Listing != ListingUnknown || ep.ID != 0):
 		t.Errorf("%s: false with %+v", where, ep)
+	case ok && (ep.TMDBTV == nil) != (x.doc.Version == 2):
+		t.Errorf("%s: TMDB TV statement %+v on a version %d index", where, ep.TMDBTV, x.doc.Version)
+	}
+	if st := ep.TMDBTV; st != nil && ((st.State == Lands) != (len(st.Placements) > 0) || st.State != Lands && st.Placements != nil || st.State < Unstated || st.State > Lands) {
+		t.Errorf("%s: TMDB TV state %d with placements %v", where, st.State, st.Placements)
+	}
+	if ep.TMDBTV != nil {
+		for _, p := range ep.TMDBTV.Placements {
+			if got, ok := x.tmdbIDs[p.ID]; p.Show <= 0 || !ok || got != p.TMDBEpisode {
+				t.Errorf("%s: TMDB placement %+v, which the index places at %+v", where, p, got)
+			}
+		}
 	}
 	checkStatement(t, where+" TVDB", ep.TVDB)
 	if ep.TVDB != nil {
@@ -146,17 +160,17 @@ func checkEpisode(t *testing.T, x *Index, ref Ref) {
 			}
 		}
 	}
-	if (ep.Listing == Listed) != (ep.ID > 0) || ep.Listing < ListingUnknown || ep.Listing > NotListed {
+	if (ep.Listing == Listed && ep.ID <= 0) || (ep.Listing != Listed && ep.ID != 0) || ep.Listing < ListingUnknown || ep.Listing > NotListed {
 		t.Errorf("%s: listing %d with id %d", where, ep.Listing, ep.ID)
 	}
 }
 
 // routesByEpisode is e's Routes read one AniDB episode at a time through
 // Episode: per part, each placement's series in episode then target
-// order, else the row's TVDBID, and the movie list every episode states.
+// order, else the row's TVDBID; and each episode on the film it states, in
+// episode order, else counted in NoFilm.
 func routesByEpisode(x *Index, e Entry) Routes {
 	var r Routes
-	var lists [][]int
 	addSeries := func(s int) {
 		if s > 0 && !slices.Contains(r.TVDB, s) {
 			r.TVDB = append(r.TVDB, s)
@@ -171,7 +185,7 @@ func routesByEpisode(x *Index, e Entry) Routes {
 		for _, ep := range x.Episodes(Entry{Parts: []Part{p}}) {
 			for _, ref := range ep.Refs {
 				st, _ := x.Episode(ref.Ref)
-				lists = append(lists, st.TMDBMovies)
+				addFilm(&r, st.TMDBMovies, ref)
 				if st.TVDB == nil {
 					continue
 				}
@@ -185,10 +199,20 @@ func routesByEpisode(x *Index, e Entry) Routes {
 			addSeries(a.TVDBID)
 		}
 	}
-	if len(lists) > 0 && !slices.ContainsFunc(lists, func(l []int) bool { return !slices.Equal(l, lists[0]) }) {
-		r.TMDBMovies = slices.Clone(lists[0])
-	}
 	return r
+}
+
+func addFilm(r *Routes, movies []int, ref AniDBEpisode) {
+	if movies == nil {
+		r.NoFilm++
+		return
+	}
+	i := slices.IndexFunc(r.Films, func(f FilmRoute) bool { return slices.Equal(f.TMDBMovies, movies) })
+	if i < 0 {
+		i = len(r.Films)
+		r.Films = append(r.Films, FilmRoute{TMDBMovies: movies})
+	}
+	r.Films[i].Refs = append(r.Films[i].Refs, ref)
 }
 
 // moviesByEpisode is e's Movies read one AniDB episode at a time through

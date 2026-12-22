@@ -426,7 +426,7 @@ func TestRefreshErrorTexts(t *testing.T) {
 		{name: "a rate limit", want: "mapread: latest release: HTTP 429, rate limited", replies: map[string]reply{oldLatest: {status: http.StatusTooManyRequests}}},
 		{name: "a status on the asset", want: "mapread: release " + tag + ": HTTP 404", replies: map[string]reply{docURL: {status: http.StatusNotFound}}},
 		{name: "a checksum refusal", want: "mapread: release " + tag + ": refused (checksum)", replies: map[string]reply{sideURL: {status: http.StatusOK, body: "abc  animap.json\n"}}},
-		{name: "a refused document", want: "mapread: release " + tag + ": refused (version): mapread: document is version 1, this reader reads version 2", replies: func() map[string]reply {
+		{name: "a refused document", want: "mapread: release " + tag + ": refused (version): mapread: document is version 1, this reader reads versions 2 to 3", replies: func() map[string]reply {
 			v1 := strings.Replace(body, `"version":2`, `"version":1`, 1)
 			return map[string]reply{sideURL: {status: http.StatusOK, body: sidecar(v1)}, docURL: {status: http.StatusOK, body: v1}}
 		}()},

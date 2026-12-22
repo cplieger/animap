@@ -28,19 +28,21 @@ func CensusOf(doc *Document) Census {
 	}
 	for i := range doc.Anime {
 		a := &doc.Anime[i]
-		if len(a.TVDBSeries()) > 0 {
-			c.RowsOnTVDB++
-		}
+		onTVDB := a.TVDBID > 0
 		for j := range a.Episodes {
 			r := &a.Episodes[j]
 			n := r.End - r.Start + 1
 			if r.TVDB != nil && len(*r.TVDB) > 0 {
 				c.EpisodesOnTVDB += n
+				onTVDB = true
 			}
 			if len(r.TMDBMovies) > 0 {
 				c.EpisodesWithMovies += n
 			}
 			c.AniDBEpisodeIDs += len(r.AniDBEpisodeIDs)
+		}
+		if onTVDB {
+			c.RowsOnTVDB++
 		}
 	}
 	return c

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -88,7 +89,7 @@ var (
 type VersionError struct{ Found int }
 
 func (e *VersionError) Error() string {
-	return fmt.Sprintf("mapread: document is version %d, this reader reads version %d", e.Found, Version)
+	return fmt.Sprintf("mapread: document is version %d, this reader reads versions %d to %d", e.Found, versions[0], versions[len(versions)-1])
 }
 
 // Unwrap makes errors.Is(err, ErrVersion) hold.
@@ -190,14 +191,14 @@ func (c *capReader) note(err error) error {
 	return err
 }
 
-// Decode reads one document from r, streaming it, under lim. It refuses
-// with ErrVersion a document whose first member is not version 2, before
-// reading further, and one in the earlier version 2 shape, once it reads
-// sources; and one not UTF-8 or breaking a rule the README lists under
-// "Decode rules". It does not check an entry's parts against its
-// ids.anidb. Members it does not know are ignored at every level, a key
-// matching one only case-insensitively among them; a key repeated in one
-// object, case-insensitively, is invalid.
+// Decode reads one document from r, streaming it, under lim. A version
+// Versions does not list is ErrVersion before any other member is decoded,
+// as is the earlier version 2 shape once sources is decoded. It refuses a document
+// that is not UTF-8 or breaks a rule the README lists under "Decode rules"
+// for its version; it does not check an entry's parts against its
+// ids.anidb. Unknown members are ignored at every level, also one matching
+// a known key only case-insensitively; a key repeated case-insensitively in
+// one object is invalid.
 func Decode(r io.Reader, lim Limits) (*Document, error) {
 	lim = lim.orDefault()
 	cr := &capReader{r: r, left: lim.MaxDocumentBytes}
@@ -216,6 +217,7 @@ type decoder struct {
 	dec *jsonx.Decoder
 	cr  *capReader
 	lim Limits
+	v3  bool
 }
 
 // stream classifies a failure of the document stream: past the byte cap;
@@ -239,8 +241,34 @@ func (d *decoder) stream(what string, err error) error {
 }
 
 // documentMembers are the known top-level members after version, in the
-// order a document carries them.
-var documentMembers = []string{"generated_at", "sources", "attribution", "anime", "entries"}
+// order a document carries them; version 2 has all but the last, the TVDB
+// table.
+var documentMembers = [...]string{"generated_at", "sources", "attribution", "anime", "entries", keyTVDB}
+
+// Member names the decoder reads in more than one place.
+const (
+	keyTVDB       = "tvdb"
+	keyTVDBID     = "tvdb_id"
+	keyType       = "type"
+	keyEpisodes   = "episodes"
+	keySeries     = "series"
+	keySeason     = "season"
+	keyEpisode    = "episode"
+	keyEpisodeIDs = "episode_ids"
+)
+
+// reserved is the error for a member only version 3 defines, in a version
+// 2 document.
+func reserved(what string) error {
+	return fmt.Errorf("%s is a version 3 member, which a version 2 document may not carry", what)
+}
+
+func (d *decoder) memberList() []string {
+	if d.v3 {
+		return documentMembers[:]
+	}
+	return documentMembers[:len(documentMembers)-1]
+}
 
 func (d *decoder) document() (*Document, error) {
 	ok, err := d.dec.Open('{')
@@ -269,7 +297,7 @@ func (d *decoder) document() (*Document, error) {
 // order, every other skipped; a key repeating another case-insensitively,
 // version included, is refused.
 func (d *decoder) members(doc *Document) error {
-	seen, got := -1, 0
+	seen, got, list := -1, 0, d.memberList()
 	keys := map[string]bool{foldKey("version"): true}
 	for d.dec.More() {
 		key, err := d.dec.Key()
@@ -281,10 +309,10 @@ func (d *decoder) members(doc *Document) error {
 			return fmt.Errorf("%w: %.64q is repeated", ErrNotDocument, key)
 		}
 		keys[f] = true
-		i := indexOf(documentMembers, key)
+		i := indexOf(list, key)
 		if i < 0 {
-			if err := d.dec.Skip(); err != nil {
-				return d.stream(key, err)
+			if err := d.unknown(key); err != nil {
+				return err
 			}
 			continue
 		}
@@ -296,17 +324,29 @@ func (d *decoder) members(doc *Document) error {
 			return err
 		}
 	}
-	return d.finish(got)
+	return d.finish(got, list)
+}
+
+// unknown skips a member this document's version does not have, and
+// refuses tvdb, version 3's, on a version 2 document.
+func (d *decoder) unknown(key string) error {
+	if key == keyTVDB {
+		return fmt.Errorf("%w: %w", ErrInvalid, reserved(key))
+	}
+	if err := d.dec.Skip(); err != nil {
+		return d.stream(key, err)
+	}
+	return nil
 }
 
 // finish reads the closing brace, then refuses a document holding got of
-// documentMembers when that is not all of them.
-func (d *decoder) finish(got int) error {
+// the members list when that is not all of them.
+func (d *decoder) finish(got int, list []string) error {
 	if err := d.close(); err != nil {
 		return err
 	}
-	if got < len(documentMembers) {
-		return fmt.Errorf("%w: a member of %v is missing", ErrNotDocument, documentMembers)
+	if got < len(list) {
+		return fmt.Errorf("%w: a member of %v is missing", ErrNotDocument, list)
 	}
 	return nil
 }
@@ -337,8 +377,8 @@ func indexOf(list []string, s string) int {
 }
 
 // close reads the document's closing brace. A caller runs it before
-// judging the members it read: built with GOEXPERIMENT=nojsonv2,
-// encoding/json's More answers false at a cut or failed stream too.
+// judging the members it read, so a cut or failed stream is reported as
+// such whatever More answered there.
 func (d *decoder) close() error {
 	if err := d.dec.Close(); err != nil {
 		return d.stream("document end", err)
@@ -359,7 +399,7 @@ func (d *decoder) version(doc *Document) error {
 		return d.stream("document key", err)
 	}
 	if key != "version" {
-		return fmt.Errorf("%w: the first member is %q, not version", ErrNotDocument, key)
+		return fmt.Errorf("%w: the first member is %.64q, not version", ErrNotDocument, key)
 	}
 	var raw json.RawMessage
 	if err = d.dec.Decode(&raw); err != nil {
@@ -371,10 +411,10 @@ func (d *decoder) version(doc *Document) error {
 		return fmt.Errorf("%w: version: %w", ErrNotDocument, err)
 	case null:
 		return fmt.Errorf("%w: version is null", ErrNotDocument)
-	case v != Version:
+	case !slices.Contains(versions[:], v):
 		return &VersionError{Found: v}
 	}
-	doc.Version = v
+	doc.Version, d.v3 = v, v == version3
 	return nil
 }
 
@@ -385,22 +425,26 @@ func (d *decoder) member(doc *Document, key string) error {
 		if err != nil {
 			return err
 		}
-		return decodeRow(key, raw, func(w *walker) error { return w.instant("generated_at", &doc.GeneratedAt) })
+		return d.row(key, raw, func(w *walker) error { return w.instant("generated_at", &doc.GeneratedAt) })
 	case "sources":
 		raw, err := d.raw(key)
 		if err != nil {
 			return err
 		}
-		return decodeRow(key, raw, func(w *walker) error { return w.sources(&doc.Sources) })
+		return d.row(key, raw, func(w *walker) error { return w.sources(&doc.Sources) })
 	case "attribution":
 		raw, err := d.raw(key)
 		if err != nil {
 			return err
 		}
-		return decodeRow(key, raw, func(w *walker) error { return w.attribution(&doc.Attribution) })
+		return d.row(key, raw, func(w *walker) error { return w.attribution(&doc.Attribution) })
 	case "anime":
 		rows, err := table(d, key, (*walker).anime)
 		doc.Anime = rows
+		return err
+	case keyTVDB:
+		rows, err := table(d, key, (*walker).seriesOrders)
+		doc.TVDB = rows
 		return err
 	}
 	rows, err := table(d, key, (*walker).entry)
@@ -443,7 +487,7 @@ func table[T any](d *decoder, name string, row func(*walker, *T) error) ([]T, er
 			return nil, err
 		}
 		var v T
-		if err := decodeRow(where, raw, func(w *walker) error { return row(w, &v) }); err != nil {
+		if err := d.row(where, raw, func(w *walker) error { return row(w, &v) }); err != nil {
 			return nil, err
 		}
 		out = append(out, v)
@@ -454,10 +498,11 @@ func table[T any](d *decoder, name string, row func(*walker, *T) error) ([]T, er
 	return out, nil
 }
 
-// decodeRow walks one complete row; any failure is ErrInvalid at where,
-// except that a document of the earlier shape stays ErrVersion alone.
-func decodeRow(where string, raw json.RawMessage, fn func(*walker) error) error {
-	w := &walker{dec: jsonx.NewDecoder(bytes.NewReader(raw), 0)}
+// row walks one complete row under the document's version; any failure
+// is ErrInvalid at where, except that a document of the earlier shape
+// stays ErrVersion alone.
+func (d *decoder) row(where string, raw json.RawMessage, fn func(*walker) error) error {
+	w := &walker{dec: jsonx.NewDecoder(bytes.NewReader(raw), 0), v3: d.v3}
 	err := fn(w)
 	if err == nil {
 		err = w.dec.End()
@@ -473,7 +518,20 @@ func decodeRow(where string, raw json.RawMessage, fn func(*walker) error) error 
 
 // walker reads one row with exact key matching and strict types: a null,
 // or a value of the wrong JSON type, is refused for every known member.
-type walker struct{ dec *jsonx.Decoder }
+// v3 reads the row under version 3's rules, else version 2's.
+type walker struct {
+	dec *jsonx.Decoder
+	v3  bool
+}
+
+// only3 reads a version 3 member with read, and refuses it in a version 2
+// document.
+func (w *walker) only3(what string, read func() error) (bool, error) {
+	if !w.v3 {
+		return true, reserved(what)
+	}
+	return true, read()
+}
 
 // object walks an object; field reports whether it consumed key's value,
 // and any key it does not is skipped. n is the number of members.
@@ -632,7 +690,7 @@ func (w *walker) kind(what string, dst *Kind) error {
 		return err
 	}
 	if Kind(s).order() < 0 {
-		return fmt.Errorf("%s %q is not a kind", what, s)
+		return fmt.Errorf("%s %.32q is not a kind", what, s)
 	}
 	*dst = Kind(s)
 	return nil
@@ -643,7 +701,7 @@ func (w *walker) typ(what string, dst *string) error {
 		return err
 	}
 	if *dst == "" || !ValidType(*dst) {
-		return fmt.Errorf("%s %q is not a type", what, *dst)
+		return fmt.Errorf("%s %.32q is not a type", what, *dst)
 	}
 	return nil
 }
@@ -674,17 +732,19 @@ func (w *walker) anime(a *Anime) error {
 		switch key {
 		case "anidb_id":
 			return true, w.integer(key, &a.AniDBID, 1)
-		case "type":
+		case keyType:
 			return true, w.typ(key, &a.Type)
-		case "tvdb_id":
+		case keyTVDBID:
 			return true, w.integer(key, &a.TVDBID, 1)
+		case "tmdb_tv_id":
+			return w.only3(key, func() error { return w.integer(key, &a.TMDBTVID, 1) })
 		case "mal_ids":
 			return true, w.ascendingInts(key, &a.MALIDs)
 		case "last":
 			return true, w.last(&a.Last)
 		case "episodes_listed":
 			return true, w.isTrue(key, &a.EpisodesListed)
-		case "episodes":
+		case keyEpisodes:
 			return true, w.runs(&a.Episodes)
 		}
 		return false, nil
@@ -715,7 +775,7 @@ func (w *walker) last(l *Last) error {
 }
 
 func (w *walker) runs(dst *[]Run) error {
-	n, err := w.array("episodes", func(i int) error {
+	n, err := w.array(keyEpisodes, func(i int) error {
 		var r Run
 		if err := w.run(fmt.Sprintf("episodes[%d]", i), &r); err != nil {
 			return err
@@ -730,24 +790,7 @@ func (w *walker) runs(dst *[]Run) error {
 }
 
 func (w *walker) run(what string, r *Run) error {
-	_, err := w.object(what, func(key string) (bool, error) {
-		switch key {
-		case "kind":
-			return true, w.kind(what+".kind", &r.Kind)
-		case "start":
-			return true, w.number(what+".start", &r.Start, 1)
-		case "end":
-			return true, w.number(what+".end", &r.End, 1)
-		case "anidb_episode_ids":
-			return true, w.episodeIDs(what+".anidb_episode_ids", &r.AniDBEpisodeIDs)
-		case "tvdb":
-			r.TVDB = &[]Target{}
-			return true, w.targets(what+".tvdb", r.TVDB)
-		case "tmdb_movies":
-			return true, w.ascendingInts(what+".tmdb_movies", &r.TMDBMovies)
-		}
-		return false, nil
-	})
+	_, err := w.object(what, func(key string) (bool, error) { return w.runMember(what, r, key) })
 	switch {
 	case err != nil:
 		return err
@@ -761,20 +804,89 @@ func (w *walker) run(what string, r *Run) error {
 	return targetSpans(what, r)
 }
 
+// runMember reads member key of run what into r, false for a member it
+// does not know.
+func (w *walker) runMember(what string, r *Run, key string) (bool, error) {
+	switch key {
+	case "kind":
+		return true, w.kind(what+".kind", &r.Kind)
+	case "start":
+		return true, w.number(what+".start", &r.Start, 1)
+	case "end":
+		return true, w.number(what+".end", &r.End, 1)
+	case "anidb_episode_ids":
+		return true, w.episodeIDs(what+".anidb_episode_ids", &r.AniDBEpisodeIDs)
+	case keyTVDB:
+		r.TVDB = &[]Target{}
+		return true, w.targets(what+".tvdb", r.TVDB)
+	case "tvdb_order_only":
+		return w.only3(what+".tvdb_order_only", func() error { return w.orderOnly(what+".tvdb_order_only", &r.TVDBOrderOnly) })
+	case "tmdb_tv":
+		return w.only3(what+".tmdb_tv", func() error {
+			r.TMDBTV = &[]TMDBTarget{}
+			return w.tmdbTargets(what+".tmdb_tv", r.TMDBTV)
+		})
+	case "tmdb_movies":
+		return true, w.ascendingInts(what+".tmdb_movies", &r.TMDBMovies)
+	}
+	return false, nil
+}
+
 // targetSpans holds each of r's targets to the run's span: one TVDB
-// episode id per episode when it has them, and its last landing, which
-// the lookups compute as its episode plus the span, at most maxNumber.
+// episode id per episode when it has them, and its last landing, its
+// episode plus the span less one, at most maxNumber; one TMDB episode id
+// per episode, and its last landing the same; and one TVDB record per
+// episode in each order-only object, an episode naming a record once. A
+// record-form target has no slot yet: orderTable.fill holds its records to
+// the official order and then sets it.
 func targetSpans(what string, r *Run) error {
-	if r.TVDB == nil {
+	span := r.End - r.Start + 1
+	if r.TVDB != nil {
+		for j, t := range *r.TVDB {
+			switch {
+			case t.EpisodeIDs != nil && len(t.EpisodeIDs) != span:
+				return fmt.Errorf("%s.tvdb[%d] has %d TVDB episode ids for %d episodes", what, j, len(t.EpisodeIDs), span)
+			case t.Episode+span-1 > maxNumber:
+				return fmt.Errorf("%s.tvdb[%d] lands episode %d on target episode %d, above %d", what, j, r.End, t.Episode+span-1, maxNumber)
+			}
+		}
+	}
+	if r.TMDBTV != nil {
+		for j, t := range *r.TMDBTV {
+			switch {
+			case len(t.EpisodeIDs) != span:
+				return fmt.Errorf("%s.tmdb_tv[%d] has %d TMDB episode ids for %d episodes", what, j, len(t.EpisodeIDs), span)
+			case t.Episode+span-1 > maxNumber:
+				return fmt.Errorf("%s.tmdb_tv[%d] lands episode %d on target episode %d, above %d", what, j, r.End, t.Episode+span-1, maxNumber)
+			}
+		}
+	}
+	return orderOnlySpans(what, span, r)
+}
+
+// orderOnlySpans holds each order-only object of r to one record per
+// episode, span of them, and refuses an episode for which two objects
+// name one record. It walks each episode's records once, with a map from
+// each record to the first object naming it, so the work is the records
+// r holds.
+func orderOnlySpans(what string, span int, r *Run) error {
+	for j, o := range r.TVDBOrderOnly {
+		if len(o.EpisodeIDs) != span {
+			return fmt.Errorf("%s.tvdb_order_only[%d] has %d TVDB records for %d episodes", what, j, len(o.EpisodeIDs), span)
+		}
+	}
+	if len(r.TVDBOrderOnly) < 2 {
 		return nil
 	}
-	span := r.End - r.Start + 1
-	for j, t := range *r.TVDB {
-		switch {
-		case t.EpisodeIDs != nil && len(t.EpisodeIDs) != span:
-			return fmt.Errorf("%s.tvdb[%d] has %d TVDB episode ids for %d episodes", what, j, len(t.EpisodeIDs), span)
-		case t.Episode+span-1 > maxNumber:
-			return fmt.Errorf("%s.tvdb lands episode %d on target episode %d, above %d", what, r.End, t.Episode+span-1, maxNumber)
+	first := make(map[int]int, len(r.TVDBOrderOnly))
+	for off := range span {
+		clear(first)
+		for j, o := range r.TVDBOrderOnly {
+			id := o.EpisodeIDs[off]
+			if k, ok := first[id]; ok {
+				return fmt.Errorf("%s.tvdb_order_only[%d] names record %d for episode %d, as tvdb_order_only[%d] does", what, j, id, r.Start+off, k)
+			}
+			first[id] = j
 		}
 	}
 	return nil
@@ -796,28 +908,37 @@ func (w *walker) episodeIDs(what string, dst *[]int) error {
 	return err
 }
 
+// targets reads a run's TVDB targets, each with an optional series and
+// default. A version 2 target names its season and episode, and may hold
+// ids; a version 3 target holds either episode_ids (the record form) or a
+// season and an episode (the slot form).
 func (w *walker) targets(what string, dst *[]Target) error {
 	_, err := w.array(what, func(i int) error {
 		at := fmt.Sprintf("%s[%d]", what, i)
 		t := Target{Season: -1}
 		_, err := w.object(at, func(key string) (bool, error) {
 			switch key {
-			case "series":
+			case keySeries:
 				return true, w.integer(at+".series", &t.Series, 1)
-			case "season":
+			case keySeason:
 				return true, w.number(at+".season", &t.Season, 0)
-			case "episode":
+			case keyEpisode:
 				return true, w.number(at+".episode", &t.Episode, 1)
-			case "episode_ids":
+			case keyEpisodeIDs:
 				return true, w.episodeIDs(at+".episode_ids", &t.EpisodeIDs)
 			case "default":
 				return true, w.isTrue(at+".default", &t.Default)
 			}
 			return false, nil
 		})
+		slot := t.Season >= 0 || t.Episode > 0
 		switch {
 		case err != nil:
 			return err
+		case w.v3 && t.EpisodeIDs != nil && slot:
+			return fmt.Errorf("%s has episode_ids and a season or episode, so it is neither the record nor the slot form", at)
+		case w.v3 && t.EpisodeIDs != nil:
+			t.Season = 0
 		case t.Season < 0 || t.Episode == 0:
 			return fmt.Errorf("%s needs season and episode", at)
 		}
@@ -827,12 +948,73 @@ func (w *walker) targets(what string, dst *[]Target) error {
 	return err
 }
 
+// tmdbTargets reads a run's TMDB TV targets, each with its season, episode
+// and episode ids.
+func (w *walker) tmdbTargets(what string, dst *[]TMDBTarget) error {
+	_, err := w.array(what, func(i int) error {
+		at := fmt.Sprintf("%s[%d]", what, i)
+		t := TMDBTarget{Season: -1}
+		_, err := w.object(at, func(key string) (bool, error) {
+			switch key {
+			case "show":
+				return true, w.integer(at+".show", &t.Show, 1)
+			case keySeason:
+				return true, w.number(at+".season", &t.Season, 0)
+			case keyEpisode:
+				return true, w.number(at+".episode", &t.Episode, 1)
+			case keyEpisodeIDs:
+				return true, w.episodeIDs(at+".episode_ids", &t.EpisodeIDs)
+			}
+			return false, nil
+		})
+		switch {
+		case err != nil:
+			return err
+		case t.Season < 0 || t.Episode == 0 || t.EpisodeIDs == nil:
+			return fmt.Errorf("%s needs season, episode and episode_ids", at)
+		}
+		*dst = append(*dst, t)
+		return nil
+	})
+	return err
+}
+
+// orderOnly reads a run's TVDB order-only records: a non-empty list, each
+// object with its episode ids.
+func (w *walker) orderOnly(what string, dst *[]OrderOnly) error {
+	n, err := w.array(what, func(i int) error {
+		at := fmt.Sprintf("%s[%d]", what, i)
+		var o OrderOnly
+		_, err := w.object(at, func(key string) (bool, error) {
+			switch key {
+			case keySeries:
+				return true, w.integer(at+".series", &o.Series, 1)
+			case keyEpisodeIDs:
+				return true, w.episodeIDs(at+".episode_ids", &o.EpisodeIDs)
+			}
+			return false, nil
+		})
+		switch {
+		case err != nil:
+			return err
+		case o.EpisodeIDs == nil:
+			return fmt.Errorf("%s needs episode_ids", at)
+		}
+		*dst = append(*dst, o)
+		return nil
+	})
+	if err == nil && n == 0 {
+		err = fmt.Errorf("%s is empty, which is written absent", what)
+	}
+	return err
+}
+
 func (w *walker) entry(e *Entry) error {
 	_, err := w.object("entry", func(key string) (bool, error) {
 		switch key {
 		case "anilist_id":
 			return true, w.integer(key, &e.AniListID, 1)
-		case "type":
+		case keyType:
 			return true, w.typ(key, &e.Type)
 		case "ids":
 			e.IDs = &IDs{}
@@ -993,7 +1175,7 @@ func (w *walker) attribution(a *Attribution) error {
 	case err != nil:
 		return err
 	case a.License != "ODbL-1.0" || a.ContentsLicense != "DbCL-1.0":
-		return fmt.Errorf("attribution licenses are %q and %q, want ODbL-1.0 and DbCL-1.0", a.License, a.ContentsLicense)
+		return fmt.Errorf("attribution licenses are %.32q and %.32q, want ODbL-1.0 and DbCL-1.0", a.License, a.ContentsLicense)
 	}
 	return nil
 }

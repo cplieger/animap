@@ -83,6 +83,71 @@ func TestRunExtendedBy(t *testing.T) {
 	}
 }
 
+// On version 3 members, ExtendedBy holds a record-form target, whose slot
+// Decode fills, to its form and the next aired slot; order-only objects to
+// their series; and TMDB TV statements to their form, show, season and the
+// next episode.
+func TestRunExtendedByVersion3(t *testing.T) {
+	record := func(episode, id int) Target { return Target{Season: 1, Episode: episode, EpisodeIDs: []int{id}} }
+	tmdb := func(ts ...TMDBTarget) *[]TMDBTarget {
+		if ts == nil {
+			ts = []TMDBTarget{}
+		}
+		return &ts
+	}
+	onShow := func(show, season, episode, id int) TMDBTarget {
+		return TMDBTarget{Show: show, Season: season, Episode: episode, EpisodeIDs: []int{id}}
+	}
+	only := func(series, id int) []OrderOnly { return []OrderOnly{{Series: series, EpisodeIDs: []int{id}}} }
+	run := Run{Kind: Regular, Start: 1, End: 1, AniDBEpisodeIDs: []int{1}, TVDB: targets(record(1, 9001)), TMDBTV: tmdb(onShow(0, 1, 1, 50001)), TVDBOrderOnly: only(0, 9101)}
+	next := func(tv *[]Target, tm *[]TMDBTarget, oo []OrderOnly) Run {
+		return Run{Kind: Regular, Start: 2, End: 2, AniDBEpisodeIDs: []int{2}, TVDB: tv, TMDBTV: tm, TVDBOrderOnly: oo}
+	}
+	for _, tc := range []struct {
+		name string
+		next Run
+		want bool
+	}{
+		{"the next slot and episode on every member", next(targets(record(2, 9002)), tmdb(onShow(0, 1, 2, 50002)), only(0, 9102)), true},
+		{"a record-form target at another slot", next(targets(record(3, 9003)), tmdb(onShow(0, 1, 2, 50002)), only(0, 9102)), false},
+		{"a slot-form target at the next slot", next(targets(at(1, 2)), tmdb(onShow(0, 1, 2, 50002)), only(0, 9102)), false},
+		{"a TMDB target on another show", next(targets(record(2, 9002)), tmdb(onShow(801, 1, 2, 50002)), only(0, 9102)), false},
+		{"a TMDB target on another season", next(targets(record(2, 9002)), tmdb(onShow(0, 2, 2, 50002)), only(0, 9102)), false},
+		{"a TMDB target not one on", next(targets(record(2, 9002)), tmdb(onShow(0, 1, 3, 50002)), only(0, 9102)), false},
+		{"tmdb_tv []", next(targets(record(2, 9002)), tmdb(), only(0, 9102)), false},
+		{"no tmdb_tv", next(targets(record(2, 9002)), nil, only(0, 9102)), false},
+		{"an order-only object on another series", next(targets(record(2, 9002)), tmdb(onShow(0, 1, 2, 50002)), only(20, 9102)), false},
+		{"no order-only object", next(targets(record(2, 9002)), tmdb(onShow(0, 1, 2, 50002)), nil), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := run.ExtendedBy(&tc.next); got != tc.want {
+				t.Errorf("ExtendedBy(%+v) = %t, want %t", tc.next, got, tc.want)
+			}
+		})
+	}
+	nowhere := Run{Kind: Other, Start: 1, End: 1, TMDBTV: tmdb()}
+	if !nowhere.ExtendedBy(&Run{Kind: Other, Start: 2, End: 2, TMDBTV: tmdb()}) {
+		t.Error("ExtendedBy of two runs stating tmdb_tv [] = false, want true")
+	}
+	unstated := Run{Kind: Other, Start: 1, End: 1}
+	for _, tc := range []struct {
+		name      string
+		first     Run
+		following Run
+	}{
+		{"tmdb_tv [] by no tmdb_tv", nowhere, Run{Kind: Other, Start: 2, End: 2}},
+		{"no tmdb_tv by tmdb_tv []", unstated, Run{Kind: Other, Start: 2, End: 2, TMDBTV: tmdb()}},
+		{"tvdb [] by no tvdb", Run{Kind: Other, Start: 1, End: 1, TVDB: targets()}, Run{Kind: Other, Start: 2, End: 2}},
+		{"no tvdb by tvdb []", unstated, Run{Kind: Other, Start: 2, End: 2, TVDB: targets()}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.first.ExtendedBy(&tc.following) {
+				t.Error("ExtendedBy of a stated empty list and an absent one = true, want false")
+			}
+		})
+	}
+}
+
 func TestTVDBSeries(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -101,5 +166,59 @@ func TestTVDBSeries(t *testing.T) {
 				t.Errorf("TVDBSeries() = %v, want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestTMDBTVShows(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		a    Anime
+		want []int
+	}{
+		{"the row's show first, then each other in run order, once", Anime{TMDBTVID: 800, Episodes: []Run{
+			{TMDBTV: &[]TMDBTarget{{Show: 30}}}, {TMDBTV: &[]TMDBTarget{{}, {Show: 20}, {Show: 30}}}, {TMDBMovies: []int{5}},
+		}}, []int{800, 30, 20}},
+		{"a row on no show of its own", Anime{Episodes: []Run{{TMDBTV: &[]TMDBTarget{{Show: 20}, {Show: 40}}}}}, []int{20, 40}},
+		{"a row on no show", Anime{Episodes: []Run{{TMDBTV: &[]TMDBTarget{}}, {TMDBMovies: []int{5}}}}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := tc.a.TMDBTVShows(); !slices.Equal(got, tc.want) {
+				t.Errorf("TMDBTVShows() = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// An idSet keeps each positive id once, in first-added order, builds its
+// index once it holds more than idScan ids, and then answers from it.
+func TestIDSet(t *testing.T) {
+	var s idSet
+	var want []int
+	for id := idScan + 2; id >= 1; id-- {
+		for _, add := range []int{id, 0, -id, idScan + 2, id} {
+			s.add(add)
+		}
+		want = append(want, id)
+		if indexed := s.index != nil; indexed != (len(s.ids) > idScan) || indexed && len(s.index) != len(s.ids) {
+			t.Fatalf("with %d ids, the index holds %d", len(s.ids), len(s.index))
+		}
+	}
+	if !slices.Equal(s.ids, want) {
+		t.Errorf("ids = %v, want %v", s.ids, want)
+	}
+	if indexOnly := (idSet{index: s.index}); !indexOnly.has(1) {
+		t.Error("has(1) = false on the index alone, want true")
+	}
+}
+
+// Versions answers a fresh slice each call, so a caller may change it.
+func TestVersions(t *testing.T) {
+	got := Versions()
+	if !slices.Equal(got, []int{2, Version}) {
+		t.Fatalf("Versions() = %v, want [2 %d]", got, Version)
+	}
+	got[0] = 0
+	if again := Versions(); !slices.Equal(again, []int{2, Version}) {
+		t.Errorf("Versions() after a change to its last answer = %v", again)
 	}
 }

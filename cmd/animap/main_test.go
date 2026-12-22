@@ -187,8 +187,8 @@ func TestVerifyBothStaleReasons(t *testing.T) {
 // With no release to compare, the census must meet the floors, which
 // -accept-shrink does not lift.
 func TestVerifyWithNoComparableRelease(t *testing.T) {
-	version3 := filepath.Join(t.TempDir(), "v3.json")
-	if err := os.WriteFile(version3, []byte(`{"version":3}`), 0o600); err != nil {
+	version4 := filepath.Join(t.TempDir(), "v4.json")
+	if err := os.WriteFile(version4, []byte(`{"version":4}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	in := write(t, fresh(t))
@@ -198,7 +198,7 @@ func TestVerifyWithNoComparableRelease(t *testing.T) {
 		"no path":       {"", previousNone},
 		"no file":       {filepath.Join(t.TempDir(), "absent.json"), previousNone},
 		"earlier shape": {earlierFixture, previousEarlier},
-		"other version": {version3, previousOther},
+		"other version": {version4, previousOther},
 	} {
 		t.Run(name, func(t *testing.T) {
 			args := []string{"-in", in, "-accept-shrink"}

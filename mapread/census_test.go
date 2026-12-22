@@ -10,7 +10,7 @@ import (
 
 func censusSample() *Document {
 	return &Document{
-		Version: Version, GeneratedAt: "2026-10-05T00:00:00Z",
+		Version: 2, GeneratedAt: "2026-10-05T00:00:00Z",
 		Anime: []Anime{
 			{AniDBID: 2, TVDBID: 3, Last: Last{Regular: 12, Special: 2}, EpisodesListed: true, Episodes: []Run{
 				{Kind: Regular, Start: 1, End: 10, AniDBEpisodeIDs: []int{21, 22, 23, 24, 25, 26, 27, 28, 29, 30}, TVDB: targets(at(1, 1))},
@@ -21,6 +21,7 @@ func censusSample() *Document {
 				{Kind: Special, Start: 1, End: 1, TVDB: targets(on(4, 0, 1))},
 			}},
 			{AniDBID: 9, Type: "MOVIE"},
+			{AniDBID: 10, TVDBID: 11, Type: "MOVIE"},
 		},
 		Entries: []Entry{
 			{AniListID: 1, Parts: []Part{{AniDBID: 2, Kind: Regular}}},
@@ -31,9 +32,23 @@ func censusSample() *Document {
 }
 
 func TestCensusOf(t *testing.T) {
-	want := Census{Entries: 3, EntriesWithParts: 2, RowsOnTVDB: 2, EpisodesOnTVDB: 11, EpisodesWithMovies: 2, AniDBEpisodeIDs: 10}
+	want := Census{Entries: 3, EntriesWithParts: 2, RowsOnTVDB: 3, EpisodesOnTVDB: 11, EpisodesWithMovies: 2, AniDBEpisodeIDs: 10}
 	if got := CensusOf(censusSample()); got != want {
 		t.Errorf("CensusOf = %+v, want %+v", got, want)
+	}
+	onlyOrderOnly, err := decodeEdit(t, example3(t),
+		[2]string{
+			`"tvdb_id":600,"last":{"regular":1},"episodes":[` + ex3Run200,
+			`"last":{"regular":1},"episodes_listed":true,"episodes":[{"kind":"regular","start":1,"end":1,"anidb_episode_ids":[2001],"tvdb_order_only":[{"series":500,"episode_ids":[9102]}]}`,
+		},
+		[2]string{`,` + ex3Row600, ``},
+		[2]string{ex3AltOrder, ex3AltMore},
+	)
+	if err != nil {
+		t.Fatalf("Setup: the example with row 200 on order-only records alone: %v", err)
+	}
+	if got := CensusOf(onlyOrderOnly).RowsOnTVDB; got != 1 {
+		t.Errorf("CensusOf(row 200 with only order-only records).RowsOnTVDB = %d, want 1 (row 100)", got)
 	}
 }
 
