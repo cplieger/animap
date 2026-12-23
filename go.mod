@@ -10,7 +10,7 @@ require (
 
 require (
 	github.com/cplieger/go/filesafe v1.3.0-dev.18 // indirect
-	github.com/cplieger/go/httpclient/v2 v2.0.0-dev.29 // indirect
+	github.com/cplieger/go/httpclient/v2 v2.0.0-dev.30 // indirect
 	github.com/cplieger/go/jsonx v1.1.1 // indirect
 	github.com/cplieger/go/proxyrule v1.0.0-dev.1 // indirect
 	golang.org/x/net v0.65.0 // indirect
