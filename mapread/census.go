@@ -48,8 +48,8 @@ func CensusOf(doc *Document) Census {
 	return c
 }
 
-// KeepPercent is the share of each population a release must keep of the
-// release it replaces.
+// KeepPercent is the percentage of each previous count that CheckShrink
+// requires when acceptShrink is false.
 const KeepPercent = 90
 
 // ErrShrunk is the error CheckShrink and CheckFloors return, as *ShrinkError.
@@ -96,7 +96,9 @@ var populations = []struct {
 
 // CheckShrink judges c against prev, the census of the release c
 // replaces. A population prev holds may never reach 0. Without
-// acceptShrink each must keep at least kept of prev's.
+// acceptShrink each must reach the least whole count that keeps
+// KeepPercent percent of prev's: with KeepPercent at 90, 900 of 1,000
+// and 901 of 1,001.
 func (c Census) CheckShrink(prev Census, acceptShrink bool) error {
 	for _, p := range populations {
 		was, now := p.of(&prev), p.of(&c)
@@ -108,8 +110,10 @@ func (c Census) CheckShrink(prev Census, acceptShrink bool) error {
 	return nil
 }
 
-// kept is the least count that keeps KeepPercent of was, a count, rounded
-// up. It multiplies no count, so a count near the int's top cannot wrap.
+// kept is the least whole count that keeps KeepPercent percent of was, a
+// count of 0 or more. Its products, was/100*KeepPercent (at most was) and
+// was%100*KeepPercent (under 10,000), fit in an int, so a count near
+// math.MaxInt cannot wrap.
 func kept(was int) int {
 	return was/100*KeepPercent + (was%100*KeepPercent+99)/100
 }
