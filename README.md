@@ -4,7 +4,7 @@
 
 animap turns an AniList or AniDB anime id into its TheTVDB series, seasons and episodes, its TMDB movies and its MyAnimeList ids, from one JSON file.
 
-The mapping lives in a database the project maintains privately and checks against AniDB's episode lists, TheTVDB's official episode order and TMDB, and a new file is built from it each week. A tool downloads `animap.json`, about 11 MB, and reads it with any JSON parser, or in Go with the [mapread](mapread/README.md) module. The data is licensed under the ODbL 1.0 and the code under Apache-2.0.
+The mapping lives in a database the project maintains privately and checks against AniDB's episode lists, TheTVDB's official episode order and TMDB, and a new file is built from it each week. A tool downloads `animap.json`, about 11 MB, and reads it with any JSON parser, or in Go with the [mapread](mapread/README.md) module. animap's own mapping work is licensed under the ODbL 1.0 and the code under Apache-2.0. The ids of AniDB, TheTVDB, TMDB and AniList stay under [their owners' terms](#data-sources-and-licence).
 
 ## Why use it
 
@@ -100,13 +100,15 @@ A run stops before publishing when one of these checks fails, and the previous r
 
 ## Data sources and licence
 
-`animap.json` is made available under the [Open Database License (ODbL) 1.0](https://opendatacommons.org/licenses/odbl/1-0/), and its contents under the [Database Contents License (DbCL) 1.0](https://opendatacommons.org/licenses/dbcl/1-0/). Both texts are in [LICENSE-DATA](LICENSE-DATA), and the file carries the same notice in its `attribution` member. If you publish a database built from it, the ODbL asks you to keep that notice and to share it under the same licence.
+animap's own mapping work in `animap.json`, which episode belongs to which, is made available under the [Open Database License (ODbL) 1.0](https://opendatacommons.org/licenses/odbl/1-0/), and its contents under the [Database Contents License (DbCL) 1.0](https://opendatacommons.org/licenses/dbcl/1-0/). Both texts are in [LICENSE-DATA](LICENSE-DATA), and the file carries the notice in its `attribution` member. If you publish a database built from that work, the ODbL asks you to keep the notice and to share it under the same licence.
+
+These licences do not cover the ids and numbers of AniDB, TheTVDB, TMDB and AniList, which stay under their owners' terms. Before you use the file commercially, check those terms yourself. [docs/sources.md](docs/sources.md) links them and says what the file holds from each source.
 
 The mapping database started from earlier releases of this file. Those joined [anime-offline-database](https://github.com/cedya77/anime-offline-database) and [Anime-Lists](https://github.com/Anime-Lists/anime-lists), so the database still contains their information. anime-offline-database is made available under the ODbL 1.0 and the DbCL 1.0 and gave the initial AniList links. Anime-Lists, which publishes no licence, gave the initial TheTVDB, TMDB and IMDb mappings.
 
-From [AniDB](https://anidb.net), it holds AniDB's anime and episode ids, which episodes exist with their kind and number, the anime types and the MyAnimeList links. These are references that lead back to AniDB, not its content: `animap.json` carries none of what AniDB holds for an episode, such as titles, summaries, air dates, lengths or ratings, so a reader still turns to AniDB for those. AniDB licenses its own data under CC BY-NC-SA 4.0, and animap credits AniDB for the references it uses. The AniList ids are from [AniList](https://anilist.co).
+From [AniDB](https://anidb.net), it holds AniDB's anime and episode ids, which episodes exist with their kind and number, the anime types and the MyAnimeList links. AniDB licenses its data under CC BY-NC-SA 4.0, which does not allow commercial use. `animap.json` carries no AniDB titles, summaries, air dates, lengths or ratings. The AniList ids are from [AniList](https://anilist.co).
 
-TVDB data is provided by [TheTVDB](https://thetvdb.com), which gives the series ids, season and episode numbers and episode ids. This product uses the TMDB API but is not endorsed or certified by TMDB. `animap.json` holds no TheTVDB or TMDB titles or dates. [docs/sources.md](docs/sources.md) covers each source and its licence.
+TVDB data is provided by [TheTVDB](https://thetvdb.com), which gives the series ids, season and episode numbers and episode ids. This product uses the TMDB API but is not endorsed or certified by TMDB. `animap.json` holds no TheTVDB or TMDB titles or dates.
 
 ## Documentation
 

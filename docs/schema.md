@@ -15,7 +15,7 @@ The members appear in this order, and `version` is always first, so a reader can
 | `version` | integer | The format version, `2`. Only a breaking change raises it. A member added within version 2 is extra, and a reader ignores members it does not know, at every level. |
 | `generated_at` | string | When the file was built: an RFC 3339 time in UTC, written with `Z`. |
 | `sources` | object | What the file was built from. See below. |
-| `attribution` | object | The licence of the data and the notice it requires. |
+| `attribution` | object | The licence of animap's mapping work and the notice to keep with the data. |
 | `anime` | array | One row per AniDB anime, by `anidb_id`. See [Anime rows](#anime-rows). |
 | `entries` | array | One row per AniList id, by `anilist_id`. See [Entries](#entries). |
 
@@ -26,7 +26,7 @@ The members appear in this order, and `version` is always first, so a reader can
 
 `sources` never names `anime_offline_database`, `anime_lists`, `anidb_mirror` or `overlay`, the members of the earlier shape.
 
-`attribution` carries `license` (`ODbL-1.0`), `contents_license` (`DbCL-1.0`), a URL for each, and `notice`, the text to show wherever you redistribute the data.
+`attribution` carries `license` (`ODbL-1.0`), `contents_license` (`DbCL-1.0`), a URL for each, and `notice`, the text to show wherever you redistribute the data. The two licences cover animap's own mapping work. The ids and numbers of other databases stay under their owners' terms, as `notice` says.
 
 ## Anime rows
 
