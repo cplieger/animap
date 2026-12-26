@@ -20,8 +20,6 @@ var versions = [...]int{2, version3}
 func Versions() []int { return slices.Clone(versions[:]) }
 
 // Document is a whole animap.json.
-//
-//nolint:govet // fieldalignment: member order is the published JSON order
 type Document struct {
 	Version     int         `json:"version"`
 	GeneratedAt string      `json:"generated_at"`
@@ -67,8 +65,6 @@ type Attribution struct {
 // EpisodesListed says AniDB's episode list was read, so a number no run
 // lists with an id is one AniDB does not list. Read an episode through
 // Index.Episode, which applies the reading rule.
-//
-//nolint:govet // fieldalignment: member order is the published JSON order
 type Anime struct {
 	AniDBID        int    `json:"anidb_id"`
 	Type           string `json:"type,omitempty"`
@@ -198,8 +194,6 @@ func (l *Last) field(k Kind) *int {
 // TVDB records the episodes are that only a non-official order places.
 // TMDBMovies are the movies each episode is, aliases of one work.
 // AniDBEpisodeIDs[i] is episode Start+i's AniDB id, nil when none is listed.
-//
-//nolint:govet // fieldalignment: member order is the published JSON order
 type Run struct {
 	Kind            Kind          `json:"kind"`
 	Start           int           `json:"start"`
@@ -217,8 +211,6 @@ type Run struct {
 // holds none. Default marks a target resting only on a default. On version
 // 3 a target with EpisodeIDs is in record form, and Decode fills Season and
 // Episode from the TVDB table's official order.
-//
-//nolint:govet // fieldalignment: member order is the published JSON order
 type Target struct {
 	Series     int   `json:"series,omitempty"`
 	Season     int   `json:"season"`
@@ -246,8 +238,6 @@ func (id ownID) or(row int) int {
 // OrderOnly is TVDB records of Series, 0 for the row's TVDBID, that only a
 // non-official order places: EpisodeIDs[i] is the record the run's episode
 // Start+i is.
-//
-//nolint:govet // fieldalignment: member order is the published JSON order
 type OrderOnly struct {
 	Series     int   `json:"series,omitempty"`
 	EpisodeIDs []int `json:"episode_ids"`
@@ -261,8 +251,6 @@ func (o OrderOnly) on(row int) int { return ownID(o.Series).or(row) }
 // it. Show is the TMDB TV show it is on when that is not the row's
 // TMDBTVID, 0 for the row's. EpisodeIDs[i] is the TMDB episode id of
 // Episode+i, where the run's episode Start+i is.
-//
-//nolint:govet // fieldalignment: member order is the published JSON order
 type TMDBTarget struct {
 	Show       int   `json:"show,omitempty"`
 	Season     int   `json:"season"`
@@ -277,8 +265,6 @@ func (t TMDBTarget) on(row int) int { return ownID(t.Show).or(row) }
 // row holds Orders, official first, and OrdersIncomplete when the
 // publisher lacks an order the series has; a dead row is a series TVDB
 // removed, MergedInto the series it went into, 0 for none.
-//
-//nolint:govet // fieldalignment: member order is the published JSON order
 type SeriesOrders struct {
 	Series           int     `json:"series"`
 	Dead             bool    `json:"dead,omitempty"`
@@ -293,8 +279,6 @@ type SeriesOrders struct {
 // Episodes, whether its records are all in the official order (aired),
 // none are (own), or both (mixed). Seasons are every season of the order;
 // Episodes are its placements as runs.
-//
-//nolint:govet // fieldalignment: member order is the published JSON order
 type Order struct {
 	Type          string        `json:"type"`
 	ID            int           `json:"id"`
@@ -322,8 +306,6 @@ const (
 // SeasonCount is one season of an order: IDs are the TVDB season records
 // numbered that season, ascending, nil when none lists it, and Episodes
 // the number of placements the order has in it.
-//
-//nolint:govet // fieldalignment: member order is the published JSON order
 type SeasonCount struct {
 	Season   int   `json:"season"`
 	IDs      []int `json:"ids,omitempty"`
@@ -332,8 +314,6 @@ type SeasonCount struct {
 
 // OrderRun is consecutive episodes of one season of an order: record
 // EpisodeIDs[i] sits at episode Episode+i.
-//
-//nolint:govet // fieldalignment: member order is the published JSON order
 type OrderRun struct {
 	Season     int   `json:"season"`
 	Episode    int   `json:"episode"`
@@ -365,8 +345,6 @@ func (r *Run) ExtendedBy(next *Run) bool {
 
 // Entry is one AniList entry: its type, its ids and the AniDB episodes it
 // is (Parts), in entry episode order.
-//
-//nolint:govet // fieldalignment: member order is the published JSON order
 type Entry struct {
 	AniListID int    `json:"anilist_id"`
 	Type      string `json:"type,omitempty"`
@@ -386,8 +364,6 @@ type IDs struct {
 // episodes 1 to the anime's Last of that kind. Each named episode is one
 // entry episode, except that a Combined part, every regular episode of the
 // anime, is one.
-//
-//nolint:govet // fieldalignment: member order is the published JSON order
 type Part struct {
 	AniDBID  int  `json:"anidb_id"`
 	Kind     Kind `json:"kind"`
