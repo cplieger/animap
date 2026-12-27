@@ -46,7 +46,7 @@ if [ "$_rc" -ne 0 ] || ! cmp -s "$EXPORT_DIR/animap.json" "$STUB_DIR/export/anim
   exit 1
 fi
 ok "precondition: the download step fetches the export"
-[ "$(grep -c '^gh ' "$STUB_LOG")" -eq 2 ] && ! logged '^gh .*\[(public|none)\]$' && ! logged '^(go|curl|cosign) ' && [ ! -e "$STUB_DIR/leaked" ] \
+[ "$(grep -c '^gh ' "$STUB_LOG")" -eq 2 ] && ! logged '^gh .*\[(public|none)\]$' && ! logged '^(go|curl) ' && [ ! -e "$STUB_DIR/leaked" ] \
   && ok "the download step calls gh twice, both with the export token, and no other command sees it" \
   || no "download step calls" "log=$_log"
 
@@ -55,7 +55,6 @@ release_step
 created=$(cat "$STUB_DIR/created" 2>/dev/null)
 [ "$_rc" -eq 0 ] && [ "$created" = v2026.10.21 ] && printf '%s' "$created" | grep -Eq "$TAG_RE" \
   && logged "^gh api repos/cplieger/animap/git/refs -f ref=refs/tags/v2026.10.21 -f sha=$SHA \[public\]$" \
-  && logged '^cosign sign-blob --yes animap.json --bundle animap.json.sigstore.json$' \
   && [[ "$_out" == *"publish: released v2026.10.21 (21000 AniList entries); latest pointer verified"* ]] \
   && ok "the release step tags this commit and releases v2026.10.21, which mapread's tagRE accepts" \
   || no "release step" "rc=$_rc created=$created out=$_out err=$_err log=$_log"
@@ -64,7 +63,7 @@ created=$(cat "$STUB_DIR/created" 2>/dev/null)
   || no "export token in the release step" "log=$_log"
 notes=$(cat "$STUB_DIR/notes.created" 2>/dev/null)
 [[ "$notes" == "content_hash: $HASH"$'\n'"revision: rev-1"$'\n'"titles_dump: 2026-10-19"$'\n\n'"AniList entries: 21000."* ]] \
-  && [[ "$notes" == *"the notice"*"--certificate-identity https://github.com/cplieger/animap/.github/workflows/publish.yaml@refs/heads/main"* ]] \
+  && [[ "$notes" == *"the notice"*"sha256sum -c animap.json.sha256"* ]] \
   && [[ "$notes" != *"overridden"* ]] \
   && ok "the notes open with the content hash, revision and dump date lines, then the census, notice and verification" \
   || no "release notes" "notes=$notes"
@@ -102,22 +101,22 @@ BEFORE_PUBLISH=stale_export release_step ACCEPT_STALE=1 REASON="the export is he
 # --- 2. a tag the reader would refuse is never created --------------------------
 bad_day() { printf '2026.10.5\n' >"$STUB_DIR/day"; }
 BEFORE_PUBLISH=bad_day release_step
-[ "$_rc" -eq 1 ] && [ ! -e "$STUB_DIR/created" ] && ! logged '/git/refs ' && ! logged '^cosign ' \
+[ "$_rc" -eq 1 ] && [ ! -e "$STUB_DIR/created" ] && ! logged '/git/refs ' \
   && [[ "$_err" == *"publish: ERROR v2026.10.5 is not a vYYYY.MM.DD or vYYYY.MM.DD.HHMM tag"* ]] \
-  && ok "a tag mapread's reader would refuse stops the run before signing, tagging or releasing" \
+  && ok "a tag mapread's reader would refuse stops the run before tagging or releasing" \
   || no "malformed tag" "rc=$_rc err=$_err log=$_log"
 
 # --- 3. a failed step publishes nothing ----------------------------------------
 no_export() { rm -f "$EXPORT_DIR/animap.json"; }
 BEFORE_PUBLISH=no_export release_step
-[ "$_rc" -ne 0 ] && [ ! -e "$STUB_DIR/created" ] && ! logged '^cosign ' && ! logged '/git/ref' \
+[ "$_rc" -ne 0 ] && [ ! -e "$STUB_DIR/created" ] && ! logged '/git/ref' \
   && ok "a release step with no downloaded export publishes nothing" \
   || no "no export" "rc=$_rc err=$_err log=$_log"
 download_step
 
 no_sidecar() { rm -f "$EXPORT_DIR/animap.json.sha256"; }
 BEFORE_PUBLISH=no_sidecar release_step
-[ "$_rc" -ne 0 ] && [ ! -e "$STUB_DIR/created" ] && ! logged '^cosign ' && ! logged '/git/ref' \
+[ "$_rc" -ne 0 ] && [ ! -e "$STUB_DIR/created" ] && ! logged '/git/ref' \
   && ok "a release step with no downloaded checksum file publishes nothing" \
   || no "no sidecar" "rc=$_rc err=$_err log=$_log"
 download_step

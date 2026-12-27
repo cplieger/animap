@@ -58,13 +58,10 @@ jq '.entries[] | select(.anilist_id == 1)' animap.json
 
 Read `version` first. It changes only when the format breaks.
 
-Each release also carries `animap.json.sha256` and `animap.json.sigstore.json`, a keyless [cosign](https://docs.sigstore.dev/) signature made by this repository's publish workflow. To check a download:
+Each release also carries `animap.json.sha256`. To check a download:
 
 ```sh
 sha256sum -c animap.json.sha256
-cosign verify-blob animap.json --bundle animap.json.sigstore.json \
-  --certificate-identity https://github.com/cplieger/animap/.github/workflows/publish.yaml@refs/heads/main \
-  --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
 To run the publish checks on a file yourself, run this with Go from the repository root:
