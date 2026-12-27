@@ -19,13 +19,13 @@ The file is built with `mapread`'s encoder, so a format change reaches the file 
 
 ## Checks
 
-Pull request CI never reads the published export. Before you merge a change to a path that starts the [publish workflow](.github/workflows/publish.yaml), run a dry run from the repository root with Go, `curl`, `jq` and an authenticated `gh` CLI:
+Pull request CI never reads the published export. Before you merge a change to a path that starts the [publish workflow](.github/workflows/publish.yaml), run a dry run from the repository root with Go, `jq` and an authenticated `gh` CLI:
 
 ```sh
 DRY_RUN=1 ANIMAP_EXPORT_TOKEN=<token> sh scripts/publish.sh
 ```
 
-The token needs read access to the mapping database's releases. The dry run downloads the latest export, checks its checksum, verifies it against the latest release and prints the tag and notes it would publish, without signing or releasing. `EXPORT_TAG` reads another export release, and `ACCEPT_STALE=1` with a `STALE_REASON` skips the freshness checks. A manual run of the publish workflow with `dry_run` does the same in CI.
+The token needs read access to the mapping database's releases. The dry run downloads the latest export, checks its checksum, verifies it against the latest release and prints the tag and notes it would publish, without signing or releasing. `EXPORT_TAG` reads another export release, `ACCEPT_STALE=1` accepts an export older than the bounds, and `ACCEPT_SHRINK=1` a count under 90% of the latest release. Both need a `REASON`. A manual run of the publish workflow with `dry_run` does the same in CI.
 
 Without it, a change that fails a check merges green. Every publish run after the merge then fails, and the previous release stays the latest.
 

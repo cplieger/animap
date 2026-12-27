@@ -73,7 +73,7 @@ To run the publish checks on a file yourself, run this with Go from the reposito
 go run ./cmd/animap verify -in animap.json -sidecar animap.json.sha256
 ```
 
-It checks the file against its `.sha256`, prints the content hash and the counts the release notes carry, and exits 1 when a check fails. Add `-previous <file>` to compare the counts and the hash with another release.
+It checks the file against its `.sha256`, prints the content hash and the counts the release notes carry, and exits 1 when a check fails. Add `-previous <file>`, with its `.sha256` beside it, to compare the counts and the hash with another release.
 
 ## API
 
@@ -88,15 +88,17 @@ A run with `"tvdb": []` lands nowhere on TheTVDB, and a run with no `tvdb` state
 
 ## How often it changes
 
-The mapping database builds a new file once a week. A workflow here runs every day at 12:00 UTC, reads the newest build, and publishes it only when a hash of its version, attribution and tables differs from the latest release. Release tags are dates, such as `v2026.10.05`, with the time added for a second release that day. Each release's notes carry the build's `revision` and AniDB title list date, and the six counts below.
+The mapping database builds a new file once a week. A workflow here runs every day at 12:00 UTC, reads the newest build, and publishes it only when a hash of its version, attribution and tables differs from the latest release. Release tags are dates, such as `v2026.10.05`, with the time added for a second release that day. Each release's notes carry the build's `revision` and AniDB title list date, and the seven counts below.
 
 To skip an unchanged download, compare the release tag `https://github.com/cplieger/animap/releases/latest` redirects to with the one you hold, or send your last `ETag` as `If-None-Match`.
 
 A run stops before publishing when one of these checks fails, and the previous release stays the latest:
 
-- The download does not match its `.sha256` file, or mapread refuses the file.
+- The download does not match its `.sha256` file, mapread refuses the file, or its bytes are not the ones mapread writes for it, as when it holds a member the format does not define.
+- The latest release cannot be read or does not match its `.sha256` file.
+- The file is dated in the future, or its AniDB title list more than a day ahead.
 - The file was built more than 8 days ago, or its AniDB title list is more than 22 days old. The maintainer can accept an old file on a manual run, and the release notes then say so and why.
-- Any of six counts falls below 90% of the latest release, unless the maintainer accepts the drop on a manual run. The six are AniList entries, AniList entries with parts, anime on TheTVDB, AniDB episodes on TheTVDB, AniDB episodes with a TMDB movie and AniDB episode ids. No manual run lets a count the latest release held fall to 0, or lets a count miss its fixed floor when there is no latest release of this shape.
+- Any of seven counts falls below 90% of the latest release, unless the maintainer accepts the drop on a manual run, and the release notes then say so and why. The seven are AniList entries, AniList entries with parts, anime on TheTVDB, AniDB episodes on TheTVDB, AniDB episodes with a TMDB movie, AniDB episode ids and TheTVDB episode ids. No manual run lets a count the latest release held fall to 0, or lets a count miss its fixed floor when there is no latest release of this shape.
 
 ## Data sources and licence
 

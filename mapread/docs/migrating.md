@@ -2,6 +2,14 @@
 
 Each section below is one change that needs an edit in your code, newest first. To see the steps between the version you pin and the one you move to, run `git diff mapread/<old tag>..mapread/<new tag> -- mapread/docs/migrating.md` in a clone of this repository, for example `git diff mapread/v0.3.4-dev.1..mapread/v0.4.0-dev.3 -- mapread/docs/migrating.md`.
 
+## The census counts TheTVDB's episode ids
+
+`Census` has a seventh count, `TVDBEpisodeIDs`, in JSON `tvdb_episode_ids`. A program that only reads the file changes nothing. If yours publishes the file:
+
+1. Set `TVDBEpisodeIDs` in the floors you pass to `CheckFloors`. At 0, a file could lose every id and pass.
+2. Count the release you compare with anew, with `CensusOf` on its `animap.json`. A `census.json` you stored before has no such count, and an absent one reads as 0.
+3. Write `Census` literals with field names.
+
 ## The census checks are methods
 
 `CheckShrink` and `CheckFloors` are now methods of `Census`, called on the census they judge, so a call names the new census once, before the dot, and the census it is compared with, or the floors, as the argument.
