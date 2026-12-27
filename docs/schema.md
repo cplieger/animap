@@ -136,7 +136,7 @@ Each AniDB episode a part names is one episode of the entry, except that a combi
 - `anime` is sorted by `anidb_id` and `entries` by `anilist_id`. Runs are sorted by kind in the order of `last`, then `start`. A run's targets are sorted by series (a target's `series`, else the row's `tvdb_id`), then season, then episode, each once.
 - `mal_ids`, `tmdb_movies` and each list in `ids` are ascending and unique.
 - The JSON Schema cannot state these rules, which the build checks before it publishes and mapread checks when it reads:
-  - the bytes UTF-8
+  - the bytes UTF-8, and no escape that is half a surrogate pair
   - no key repeated in an object, even in another case
   - the member order, with `version` first and only once
   - every integer written with digits alone, with no fraction or exponent

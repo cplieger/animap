@@ -65,6 +65,8 @@ func FuzzDecode_canonical(f *testing.F) {
 	f.Add([]byte(`{"version":2,"generated_at":"","sources":{},"attribution":{},"anime":[],"entries":[]}`))
 	f.Add([]byte(`{"version":2}`))
 	f.Add([]byte(`{"version":2,"anime":[{"anidb_id":1,"ANIDB_ID":2}]}`))
+	f.Add([]byte("{\"version\":000000000000000\x83"))
+	f.Add([]byte(`{"version":2,"future":{"a":{"b":1,"B":2}}}`))
 	f.Add([]byte(`null`))
 	f.Add([]byte(``))
 	f.Fuzz(func(t *testing.T, data []byte) {

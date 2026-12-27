@@ -88,64 +88,64 @@ func TestDecodeRefuses(t *testing.T) {
 		{
 			"precedence: version not first, the first member before a version that is not an integer",
 			`{"version":2,"generated_at":"2026-10-05T00:00:00Z",`, `{"generated_at":"2026-10-05T00:00:00Z","version":2,`, ErrNotDocument,
-			`the first member is "generated_at", not version`,
+			"the first member is not version",
 		},
-		{"precedence: a member before version, the first member before a repeated version", `{"version":2,`, `{"x":3,"version":2,`, ErrNotDocument, `the first member is "x", not version`},
-		{"an integer member in version's place", `{"version":2,`, `{"x":2,`, ErrNotDocument, `the first member is "x", not version`},
-		{"version a string", `"version":2`, `"version":"2"`, ErrNotDocument, `version: "2" is not an integer`},
+		{"precedence: a member before version, the first member before a repeated version", `{"version":2,`, `{"x":3,"version":2,`, ErrNotDocument, "the first member is not version"},
+		{"an integer member in version's place", `{"version":2,`, `{"x":2,`, ErrNotDocument, "the first member is not version"},
+		{"version a string", `"version":2`, `"version":"2"`, ErrNotDocument, `version: not an integer`},
 		{"precedence: version null, null before version 0", `"version":2`, `"version":null`, ErrNotDocument, "version is null"},
 		{"version the smallest int", `"version":2`, `"version":` + minInt, ErrVersion, "document is version " + minInt},
 		{
 			"precedence: version past the int range, the int range before the version number", `"version":2`, `"version":99999999999999999999`, ErrNotDocument,
-			"version: 99999999999999999999 is outside this platform's int",
+			"version: outside this platform's int",
 		},
-		{"version written with a fraction", `"version":2`, `"version":2.0`, ErrNotDocument, "version: 2.0 is not written as an integer"},
-		{"a repeated version", tail, tail[:len(tail)-1] + `,"version":2}`, ErrNotDocument, `"version" is repeated`},
-		{"a case-folded repeated version", tail, tail[:len(tail)-1] + `,"Version":3}`, ErrNotDocument, `"Version" is repeated`},
-		{"a case-folded repeated table", tail, tail[:len(tail)-1] + `,"ANIME":[]}`, ErrNotDocument, `"ANIME" is repeated`},
-		{"a case-folded repeated generated_at", tail, tail[:len(tail)-1] + `,"Generated_At":"x"}`, ErrNotDocument, `"Generated_At" is repeated`},
-		{"an unknown member repeated case-folded", `{"version":2,`, `{"version":2,"future":1,"FUTURE":2,`, ErrNotDocument, `"FUTURE" is repeated`},
-		{"precedence: a repeated table, the repeat before the member order", tail, tail[:len(tail)-1] + `,"entries":[]}`, ErrNotDocument, `"entries" is repeated`},
-		{"generated_at not a time", `"generated_at":"2026-10-05T00:00:00Z"`, `"generated_at":"not-a-time"`, ErrInvalid, `generated_at "not-a-time" is not an RFC 3339 time in UTC`},
+		{"version written with a fraction", `"version":2`, `"version":2.0`, ErrNotDocument, "version: not written as an integer"},
+		{"a repeated version", tail, tail[:len(tail)-1] + `,"version":2}`, ErrNotDocument, "a member name is repeated"},
+		{"a case-folded repeated version", tail, tail[:len(tail)-1] + `,"Version":3}`, ErrNotDocument, "a member name is repeated"},
+		{"a case-folded repeated table", tail, tail[:len(tail)-1] + `,"ANIME":[]}`, ErrNotDocument, "a member name is repeated"},
+		{"a case-folded repeated generated_at", tail, tail[:len(tail)-1] + `,"Generated_At":"x"}`, ErrNotDocument, "a member name is repeated"},
+		{"an unknown member repeated case-folded", `{"version":2,`, `{"version":2,"future":1,"FUTURE":2,`, ErrNotDocument, "a member name is repeated"},
+		{"precedence: a repeated table, the repeat before the member order", tail, tail[:len(tail)-1] + `,"entries":[]}`, ErrNotDocument, "a member name is repeated"},
+		{"generated_at not a time", `"generated_at":"2026-10-05T00:00:00Z"`, `"generated_at":"not-a-time"`, ErrInvalid, `generated_at is not an RFC 3339 time in UTC`},
 		{
 			"generated_at not in UTC", `"generated_at":"2026-10-05T00:00:00Z"`, `"generated_at":"2026-10-05T02:00:00+02:00"`, ErrInvalid,
-			`generated_at "2026-10-05T02:00:00+02:00" is not an RFC 3339 time in UTC`,
+			`generated_at is not an RFC 3339 time in UTC`,
 		},
-		{"generated_at a date only", `"generated_at":"2026-10-05T00:00:00Z"`, `"generated_at":"2026-10-05"`, ErrInvalid, `generated_at "2026-10-05" is not an RFC 3339 time in UTC`},
+		{"generated_at a date only", `"generated_at":"2026-10-05T00:00:00Z"`, `"generated_at":"2026-10-05"`, ErrInvalid, `generated_at is not an RFC 3339 time in UTC`},
 		{
 			"generated_at at an unknown offset", `"generated_at":"2026-10-05T00:00:00Z"`, `"generated_at":"2026-10-05T00:00:00-00:00"`, ErrInvalid,
-			`generated_at "2026-10-05T00:00:00-00:00" is not an RFC 3339 time in UTC`,
+			`generated_at is not an RFC 3339 time in UTC`,
 		},
 		{
 			"generated_at a leap second before 23:59", `"generated_at":"2026-10-05T00:00:00Z"`, `"generated_at":"2026-12-31T22:59:60Z"`, ErrInvalid,
-			`generated_at "2026-12-31T22:59:60Z" is not an RFC 3339 time in UTC`,
+			`generated_at is not an RFC 3339 time in UTC`,
 		},
 		{
 			"generated_at on a day the month lacks", `"generated_at":"2026-10-05T00:00:00Z"`, `"generated_at":"2026-02-29T00:00:00Z"`, ErrInvalid,
-			`generated_at "2026-02-29T00:00:00Z" is not an RFC 3339 time in UTC`,
+			`generated_at is not an RFC 3339 time in UTC`,
 		},
 		{
 			"generated_at with a signed hour", `"generated_at":"2026-10-05T00:00:00Z"`, `"generated_at":"2026-10-05T+1:00:00Z"`, ErrInvalid,
-			`generated_at "2026-10-05T+1:00:00Z" is not an RFC 3339 time in UTC`,
+			`generated_at is not an RFC 3339 time in UTC`,
 		},
-		{"generated_at hour 24", `"generated_at":"2026-10-05T00:00:00Z"`, `"generated_at":"2026-10-05T24:00:00Z"`, ErrInvalid, `generated_at "2026-10-05T24:00:00Z" is not an RFC 3339 time in UTC`},
+		{"generated_at hour 24", `"generated_at":"2026-10-05T00:00:00Z"`, `"generated_at":"2026-10-05T24:00:00Z"`, ErrInvalid, `generated_at is not an RFC 3339 time in UTC`},
 		{"a table missing", `,"entries":[`, `,"rows":[`, ErrNotDocument, "a member of [generated_at sources attribution anime entries] is missing"},
 		{"tables out of order", anime + "," + entries, entries + "," + anime, ErrNotDocument, "anime is out of order"},
 		{"a table null", `"entries":[{"anilist_id":1`, `"entries":null,"x":[{"anilist_id":1`, ErrNotDocument, "entries is null"},
-		{"trailing data", tail, tail + ` {}`, ErrNotDocument, "after the document: jsonx: trailing data after top-level value"},
+		{"trailing data", tail, tail + ` {}`, ErrNotDocument, "after the document: trailing data after the value"},
 		{"sources.mapping.revision empty", `"revision":"r"`, `"revision":""`, ErrInvalid, "sources.mapping.revision is empty or over 100 bytes"},
 		{"sources.mapping.revision of 101 bytes", `"revision":"r"`, `"revision":"` + strings.Repeat("r", 101) + `"`, ErrInvalid, "sources.mapping.revision is empty or over 100 bytes"},
 		{"sources.mapping.revision null", `"revision":"r"`, `"revision":null`, ErrInvalid, "sources.mapping.revision is null"},
 		{"precedence: sources.mapping without revision, missing before empty", `"mapping":{"revision":"r"}`, `"mapping":{}`, ErrInvalid, "sources.mapping.revision is missing"},
-		{"sources.anidb.titles_dump malformed", `"titles_dump":"2026-10-04"`, `"titles_dump":"2026-10-4"`, ErrInvalid, `sources.anidb.titles_dump "2026-10-4" is not a yyyy-mm-dd date`},
+		{"sources.anidb.titles_dump malformed", `"titles_dump":"2026-10-04"`, `"titles_dump":"2026-10-4"`, ErrInvalid, `sources.anidb.titles_dump is not a yyyy-mm-dd date`},
 		{
 			"sources.anidb.titles_dump a time", `"titles_dump":"2026-10-04"`, `"titles_dump":"2026-10-04T00:00:00Z"`, ErrInvalid,
-			`sources.anidb.titles_dump "2026-10-04T00:00:00Z" is not a yyyy-mm-dd date`,
+			`sources.anidb.titles_dump is not a yyyy-mm-dd date`,
 		},
-		{"sources.anidb.titles_dump impossible", `"titles_dump":"2026-10-04"`, `"titles_dump":"2026-02-30"`, ErrInvalid, `sources.anidb.titles_dump "2026-02-30" is not a yyyy-mm-dd date`},
+		{"sources.anidb.titles_dump impossible", `"titles_dump":"2026-10-04"`, `"titles_dump":"2026-02-30"`, ErrInvalid, `sources.anidb.titles_dump is not a yyyy-mm-dd date`},
 		{"a missing source", `"mapping":{"revision":"r"},`, ``, ErrInvalid, "sources.mapping is missing"},
 		{"a missing attribution member", `,"notice":"n"`, ``, ErrInvalid, "attribution.notice is missing"},
-		{"another licence", `"license":"ODbL-1.0"`, `"license":"MIT"`, ErrInvalid, `attribution licenses are "MIT" and "DbCL-1.0", want ODbL-1.0 and DbCL-1.0`},
+		{"another licence", `"license":"ODbL-1.0"`, `"license":"MIT"`, ErrInvalid, "attribution licenses are not ODbL-1.0 and DbCL-1.0"},
 		{"anime out of order", row3 + "," + row4, row4 + "," + row3, ErrInvalid, "anime[3]: anidb_id 3 is not after 4"},
 		{"a run past last", `"last":{"regular":2}`, `"last":{"regular":1}`, ErrInvalid, "anime[1]: episodes[0] (regular 1-2): ends past last.regular 1"},
 		{"a run with no last", `"last":{"regular":2},`, ``, ErrInvalid, "anime[1]: episodes[0] (regular 1-2): ends past last.regular 0"},
@@ -170,7 +170,7 @@ func TestDecodeRefuses(t *testing.T) {
 		{"an id of 0", `"anidb_episode_ids":[101,102]`, `"anidb_episode_ids":[101,0]`, ErrInvalid, "anime[0]: episodes[0].anidb_episode_ids[1] is 0, below 1"},
 		{"an id the smallest int", `"anidb_episode_ids":[101,102]`, `"anidb_episode_ids":[101,` + minInt + `]`, ErrInvalid, "anime[0]: episodes[0].anidb_episode_ids[1] is " + minInt + ", below 1"},
 		{"an empty id list", `"anidb_episode_ids":[105]`, `"anidb_episode_ids":[]`, ErrInvalid, "anime[0]: episodes[3] has 0 AniDB episode ids for 1 episodes"},
-		{"ids as strings", `"anidb_episode_ids":[105]`, `"anidb_episode_ids":["105"]`, ErrInvalid, `anime[0]: episodes[3].anidb_episode_ids[0]: "105" is not an integer`},
+		{"ids as strings", `"anidb_episode_ids":[105]`, `"anidb_episode_ids":["105"]`, ErrInvalid, `anime[0]: episodes[3].anidb_episode_ids[0]: not an integer`},
 		{"ids on a row without AniDB's list", `,"episodes_listed":true`, ``, ErrInvalid, "anime[0]: episodes[0] (regular 1-2): lists AniDB episode ids on a row without episodes_listed"},
 		{"episodes_listed false", `"episodes_listed":true`, `"episodes_listed":false`, ErrInvalid, "anime[0]: episodes_listed is present and not true"},
 		{
@@ -200,7 +200,7 @@ func TestDecodeRefuses(t *testing.T) {
 		},
 		{"a target's series 0", `{"series":11,`, `{"series":0,`, ErrInvalid, "anime[0]: episodes[6].tvdb[0].series is 0, below 1"},
 		{"a target's series the row's tvdb_id", `{"series":11,`, `{"series":10,`, ErrInvalid, "anime[0]: episodes[6] (special 4-4): tvdb[0] names series 10, the row's tvdb_id"},
-		{"a target's series a string", `{"series":11,`, `{"series":"11",`, ErrInvalid, `anime[0]: episodes[6].tvdb[0].series: "11" is not an integer`},
+		{"a target's series a string", `{"series":11,`, `{"series":"11",`, ErrInvalid, `anime[0]: episodes[6].tvdb[0].series: not an integer`},
 		{"tvdb [] on a row with no tvdb_id", film, `"anidb_episode_ids":[900],"tvdb":[],"tmdb_movies":[30,31]}`, ErrInvalid, "anime[2]: episodes[0] (regular 1-1): states tvdb [] on a row with no tvdb_id"},
 		{
 			"a target without series on a row with no tvdb_id", film, `"anidb_episode_ids":[900],"tvdb":[{"season":1,"episode":1},{"series":12,"season":1,"episode":2}],"tmdb_movies":[30,31]}`, ErrInvalid,
@@ -217,7 +217,7 @@ func TestDecodeRefuses(t *testing.T) {
 		{"no TVDB episode id", `"episode_ids":[7005]`, `"episode_ids":[]`, ErrInvalid, "anime[0]: episodes[4].tvdb[0] has 0 TVDB episode ids for 1 episodes"},
 		{"a TVDB episode id of 0", `"episode_ids":[7001,7002]`, `"episode_ids":[7001,0]`, ErrInvalid, "anime[0]: episodes[0].tvdb[0].episode_ids[1] is 0, below 1"},
 		{"a negative TVDB episode id", `"episode_ids":[7001,7002]`, `"episode_ids":[-7001,7002]`, ErrInvalid, "anime[0]: episodes[0].tvdb[0].episode_ids[0] is -7001, below 1"},
-		{"TVDB episode ids as strings", `"episode_ids":[7005]`, `"episode_ids":["7005"]`, ErrInvalid, `anime[0]: episodes[4].tvdb[0].episode_ids[0]: "7005" is not an integer`},
+		{"TVDB episode ids as strings", `"episode_ids":[7005]`, `"episode_ids":["7005"]`, ErrInvalid, `anime[0]: episodes[4].tvdb[0].episode_ids[0]: not an integer`},
 		{"TVDB episode ids null", `"episode_ids":[7005]`, `"episode_ids":null`, ErrInvalid, "anime[0]: episodes[4].tvdb[0].episode_ids is null"},
 		{
 			"one TVDB episode with two ids", `"tvdb":[{"season":0,"episode":5}]`, `"tvdb":[{"season":0,"episode":5,"episode_ids":[7006]}]`, ErrInvalid,
@@ -245,16 +245,16 @@ func TestDecodeRefuses(t *testing.T) {
 		{"mal_ids unsorted", `"mal_ids":[3]`, `"mal_ids":[3,2]`, ErrInvalid, "anime[2]: mal_ids is not ascending and unique at 1"},
 		{"mal_ids repeated", `"mal_ids":[3]`, `"mal_ids":[3,3]`, ErrInvalid, "anime[2]: mal_ids is not ascending and unique at 1"},
 		{"mal_ids with 0", `"mal_ids":[3]`, `"mal_ids":[0]`, ErrInvalid, "anime[2]: mal_ids[0] is 0, below 1"},
-		{"an id past the int range", `"mal_ids":[3]`, `"mal_ids":[99999999999999999999]`, ErrInvalid, "anime[2]: mal_ids[0]: 99999999999999999999 is outside this platform's int"},
-		{"an unknown type", `"type":"OVA"}`, `"type":"TV\n@x"}`, ErrInvalid, `anime[3]: type "TV\n@x" is not a type`},
-		{"an empty type", `"type":"OVA"}`, `"type":""}`, ErrInvalid, `anime[3]: type "" is not a type`},
+		{"an id past the int range", `"mal_ids":[3]`, `"mal_ids":[99999999999999999999]`, ErrInvalid, "anime[2]: mal_ids[0]: outside this platform's int"},
+		{"an unknown type", `"type":"OVA"}`, `"type":"TV\n@x"}`, ErrInvalid, "anime[3]: type is not a type"},
+		{"an empty type", `"type":"OVA"}`, `"type":""}`, ErrInvalid, "anime[3]: type is not a type"},
 		{"a null member", `"type":"MOVIE",`, `"type":null,`, ErrInvalid, "anime[2]: type is null"},
-		{"a wrong JSON type", `"anidb_id":3,`, `"anidb_id":"3",`, ErrInvalid, `anime[2]: anidb_id: "3" is not an integer`},
-		{"a fractional number", `"anidb_id":3,`, `"anidb_id":3.5,`, ErrInvalid, "anime[2]: anidb_id: 3.5 is not written as an integer"},
-		{"an integer written with a fraction", `"anidb_id":3,`, `"anidb_id":3.0,`, ErrInvalid, "anime[2]: anidb_id: 3.0 is not written as an integer"},
-		{"an integer written with an exponent", `"anidb_id":3,`, `"anidb_id":3e0,`, ErrInvalid, "anime[2]: anidb_id: 3e0 is not written as an integer"},
-		{"a repeated key", row4, `{"anidb_id":4,"type":"OVA","type":"TV"}`, ErrInvalid, `anime[3]: jsonx: duplicate object key: "type"`},
-		{"a case-folded repeated key", row4, `{"anidb_id":4,"type":"OVA","TYPE":"TV"}`, ErrInvalid, `anime[3]: jsonx: duplicate object key: "TYPE"`},
+		{"a wrong JSON type", `"anidb_id":3,`, `"anidb_id":"3",`, ErrInvalid, `anime[2]: anidb_id: not an integer`},
+		{"a fractional number", `"anidb_id":3,`, `"anidb_id":3.5,`, ErrInvalid, "anime[2]: anidb_id: not written as an integer"},
+		{"an integer written with a fraction", `"anidb_id":3,`, `"anidb_id":3.0,`, ErrInvalid, "anime[2]: anidb_id: not written as an integer"},
+		{"an integer written with an exponent", `"anidb_id":3,`, `"anidb_id":3e0,`, ErrInvalid, "anime[2]: anidb_id: not written as an integer"},
+		{"a repeated key", row4, `{"anidb_id":4,"type":"OVA","type":"TV"}`, ErrInvalid, "anime[3]: a member name is repeated"},
+		{"a case-folded repeated key", row4, `{"anidb_id":4,"type":"OVA","TYPE":"TV"}`, ErrInvalid, "anime[3]: a member name is repeated"},
 		{"a key matching only case-insensitively", `{"anilist_id":1,"type":"TV",`, `{"ANILIST_ID":1,"type":"TV",`, ErrInvalid, "entries[0]: anilist_id is missing"},
 		{"a number past the format's bound", `"last":{"regular":2}`, `"last":{"regular":1048577}`, ErrInvalid, "anime[1]: last.regular is 1048577, above 1048576"},
 		{
@@ -292,7 +292,7 @@ func TestDecodeRefuses(t *testing.T) {
 		{"ids.anidb with 0", `"anidb":[1,2]`, `"anidb":[0,2]`, ErrInvalid, "entries[2]: ids.anidb[0] is 0, below 1"},
 		{"a part naming no row", `{"anidb_id":3,"kind":"regular"}`, `{"anidb_id":7,"kind":"regular"}`, ErrInvalid, "entries[3]: parts[0]: names AniDB 7, which has no anime row"},
 		{"a part with no kind", `{"anidb_id":3,"kind":"regular"}`, `{"anidb_id":3}`, ErrInvalid, "entries[3]: parts[0] needs anidb_id and kind"},
-		{"an unknown kind", `{"anidb_id":3,"kind":"regular"}`, `{"anidb_id":3,"kind":"trailer"}`, ErrInvalid, `entries[3]: parts[0].kind "trailer" is not a kind`},
+		{"an unknown kind", `{"anidb_id":3,"kind":"regular"}`, `{"anidb_id":3,"kind":"trailer"}`, ErrInvalid, `entries[3]: parts[0].kind is not a kind`},
 		{"a part past last", part3, `"kind":"special","start":1,"end":5}`, ErrInvalid, "entries[1]: parts[0]: ends at special 5, past AniDB 1's last 4"},
 		{"a part with only an end", part3, `"kind":"special","end":2}`, ErrInvalid, "entries[1]: parts[0] has one of start and end"},
 		{"a part starting after its end", part3, `"kind":"special","start":2,"end":1}`, ErrInvalid, "entries[1]: parts[0] starts at 2 after its end 1"},
@@ -444,6 +444,8 @@ func TestIntOf(t *testing.T) {
 func TestDecodeErrorClasses(t *testing.T) {
 	good := encodeSample(t)
 	cutAfter := func(s string) string { return good[:strings.Index(good, s)+len(s)] }
+	oneRow := cutAfter(`"anime":[`) + `{"anidb_id":1,"type":"TV"}`
+	wrapped := fmt.Errorf("body: %w", io.EOF)
 	failing := func(s string) io.Reader {
 		return io.MultiReader(strings.NewReader(s), iotest.ErrReader(io.ErrClosedPipe))
 	}
@@ -456,19 +458,26 @@ func TestDecodeErrorClasses(t *testing.T) {
 		{name: "empty", r: strings.NewReader(""), says: "body is empty"},
 		{name: "an open brace", r: strings.NewReader("{"), says: "document key: document truncated"},
 		{name: "an open brace and a space", r: strings.NewReader("{ "), says: "document key: document truncated"},
-		{name: "a cut after version", r: strings.NewReader(`{"version":2`), says: "document key: document truncated"},
-		{name: "a cut after version's comma", r: strings.NewReader(`{"version":2,`), says: "document key: document truncated"},
+		{name: "a cut after version", r: strings.NewReader(`{"version":2`), says: "version: document truncated"},
+		{name: "a cut after version's comma", r: strings.NewReader(`{"version":2,`), says: "version: document truncated"},
+		{name: "a cut inside a version it does not read", r: strings.NewReader(`{"version":1`), says: "version: document truncated"},
+		{name: "a cut after the last row the limit allows", r: strings.NewReader(oneRow), lim: Limits{MaxRows: 1}, says: "anime: document truncated"},
+		{name: "a cut inside the first row over the limit", r: strings.NewReader(oneRow + `,{"anidb_id`), lim: Limits{MaxRows: 1}, says: "anime: document truncated"},
+		{name: "a read error after the last row the limit allows", r: failing(oneRow + ","), lim: Limits{MaxRows: 1}, says: "anime: " + io.ErrClosedPipe.Error()},
 		{name: "a cut after sources", r: strings.NewReader(cutAfter(`"sources"`)), says: "sources: document truncated"},
 		{name: "a cut inside a row", r: strings.NewReader(cutAfter(`"anime":[{"anidb_id":1,`)), says: "anime[0]: document truncated"},
 		{name: "a cut mid-rune", r: iotest.OneByteReader(strings.NewReader(cutAfter(`"notice":"`) + "\xe7\xbf")), says: "attribution: document truncated"},
 		{name: "a read error after the brace", r: failing("{"), says: "document key: " + io.ErrClosedPipe.Error()},
 		{name: "a read error after version", r: failing(`{"version":2`), says: "version: " + io.ErrClosedPipe.Error()},
 		{name: "a read error mid-document", r: failing(cutAfter(`"mapping":{`)), says: "sources: " + io.ErrClosedPipe.Error()},
-		{name: "a read error after the document", r: failing(good), says: "after the document: jsonx: trailing data after top-level value: " + io.ErrClosedPipe.Error()},
+		{name: "a read error that wraps io.EOF", r: io.MultiReader(strings.NewReader(cutAfter(`"mapping":{`)), iotest.ErrReader(wrapped)), says: "sources: body: EOF"},
+		{name: "a read error that wraps io.EOF after the document", r: io.MultiReader(strings.NewReader(good), iotest.ErrReader(wrapped)), says: "after the document: body: EOF"},
+		{name: "a read error with the document's last bytes", r: &lastReader{b: good, err: wrapped}, says: "after the document: body: EOF"},
+		{name: "a read error after the document", r: failing(good), says: "after the document: " + io.ErrClosedPipe.Error()},
 		{name: "an empty object", r: strings.NewReader("{}"), want: ErrNotDocument, says: "document is empty"},
 		{name: "version alone", r: strings.NewReader(`{"version":2}`), want: ErrNotDocument, says: "a member of [generated_at sources attribution anime entries] is missing"},
 		{name: "no entries", r: strings.NewReader(good[:strings.Index(good, `,"entries"`)] + "}"), want: ErrNotDocument, says: "a member of [generated_at sources attribution anime entries] is missing"},
-		{name: "an array", r: strings.NewReader("[1]"), want: ErrNotDocument, says: "document: jsonx: expected '{', got '['"},
+		{name: "an array", r: strings.NewReader("[1]"), want: ErrNotDocument, says: "document: starts with [, not {"},
 		{name: "null", r: strings.NewReader("null"), want: ErrNotDocument, says: "document is null"},
 		{
 			name: "one byte over the cap", r: strings.NewReader(good), lim: Limits{MaxDocumentBytes: int64(len(good)) - 1}, want: ErrTooLarge,
@@ -499,8 +508,7 @@ func TestDecodeErrorClasses(t *testing.T) {
 	}
 }
 
-// encoding/json reads an invalid byte in a string as U+FFFD, so Decode
-// checks the stream itself; a rune split across reads is still UTF-8.
+// A rune split across reads is still UTF-8.
 func TestDecodeRefusesInvalidUTF8(t *testing.T) {
 	good, err := os.ReadFile("testdata/mini.json")
 	if err != nil {
@@ -521,6 +529,7 @@ func TestDecodeRefusesInvalidUTF8(t *testing.T) {
 		"a rune cut by a later byte":            swap(`"notice":"a`, "\"notice\":\"\xe7\xbfa"),
 		"a surrogate":                           swap(`"notice":"a`, "\"notice\":\"\xed\xa0\x80a"),
 		"an invalid byte in a skipped member":   swap(`{"version":2,`, "{\"version\":2,\"future\":\"\xff\","),
+		"an escaped lone surrogate":             swap(`"notice":"a`, `"notice":"\ud800a`),
 	} {
 		for reader, r := range map[string]func() io.Reader{
 			"whole":    func() io.Reader { return bytes.NewReader(body) },
@@ -546,6 +555,103 @@ func TestDecodeRefusesInvalidUTF8(t *testing.T) {
 			}
 		})
 	}
+}
+
+// However the bytes arrive, a broken document gets one answer.
+func TestDecodeAnswersAlikeWholeAndByteByByte(t *testing.T) {
+	body := []byte("{\"version\":000000000000000\x83")
+	_, whole := Decode(bytes.NewReader(body), Limits{})
+	_, byByte := Decode(iotest.OneByteReader(bytes.NewReader(body)), Limits{})
+	if Refusal(whole) != ErrNotDocument || Refusal(byByte) != ErrNotDocument {
+		t.Errorf("Decode = %v whole and %v byte by byte, want ErrNotDocument for both", whole, byByte)
+	}
+}
+
+// A member Decode does not know is skipped, but a name repeated in it is
+// refused as in any other.
+func TestDecodeRefusesARepeatInAMemberItDoesNotKnow(t *testing.T) {
+	good := encodeSample(t)
+	for name, tc := range map[string]struct {
+		future string
+		want   error
+	}{
+		"the same name":             {`{"a":[{"b":1,"b":2}]}`, ErrInvalid},
+		"another case":              {`{"a":[{"b":1,"B":2}]}`, ErrInvalid},
+		"a fold beyond ASCII":       {`{"k":1,"\u212a":2}`, ErrInvalid},
+		"the same name, two levels": {`{"a":{"a":{"a":1}},"b":["a","a"]}`, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := Decode(strings.NewReader(strings.Replace(good, `{"version":2,`, `{"version":2,"future":`+tc.future+`,`, 1)), Limits{})
+			if Refusal(err) != tc.want || tc.want == nil && err != nil {
+				t.Errorf("Decode = %v, want %v", err, tc.want)
+			}
+		})
+	}
+}
+
+// No error quotes text of the document it refuses: it names the place.
+func TestDecodeErrorsQuoteNothing(t *testing.T) {
+	const mark = "quoted-mark"
+	good := encodeSample(t)
+	for name, edit := range map[string][2]string{
+		"a first member":                    {`{"version":2,`, `{"` + mark + `":1,"version":2,`},
+		"a version":                         {`"version":2`, `"version":"` + mark + `"`},
+		"a syntax error in an unknown name": {`{"version":2,`, `{"version":2,"` + mark + `":?,`},
+		"a malformed escape":                {`{"version":2,`, `{"version":2,"` + mark + `\u00zz":1,`},
+		"an unknown name twice":             {`{"version":2,`, `{"version":2,"` + mark + `":1,"` + mark + `":2,`},
+		"a name twice in an unknown member": {`{"version":2,`, `{"version":2,"` + mark + `":{"` + mark + `":1,"` + mark + `":2},`},
+		"a name twice in a row":             {`"type":"OVA"}`, `"` + mark + `":1,"` + mark + `":2}`},
+		"an id":                             {`"mal_ids":[3]`, `"mal_ids":["` + mark + `"]`},
+		"a type":                            {`"type":"OVA"}`, `"type":"` + mark + `"}`},
+		"a kind":                            {`{"anidb_id":3,"kind":"regular"}`, `{"anidb_id":3,"kind":"` + mark + `"}`},
+		"a time":                            {`"generated_at":"2026-10-05T00:00:00Z"`, `"generated_at":"` + mark + `"`},
+		"a date":                            {`"titles_dump":"2026-10-04"`, `"titles_dump":"` + mark + `"`},
+		"a licence":                         {`"license":"ODbL-1.0"`, `"license":"` + mark + `"`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if strings.Count(good, edit[0]) != 1 {
+				t.Fatalf("Setup: the sample holds %q other than once", edit[0])
+			}
+			body := strings.Replace(good, edit[0], edit[1], 1)
+			if _, err := Decode(strings.NewReader(body), Limits{}); Refusal(err) == nil || strings.Contains(err.Error(), mark) {
+				t.Errorf("Decode = %v, want a refusal that quotes nothing", err)
+			}
+			_, err := Decode(strings.NewReader(body[:strings.Index(body, mark)+len(mark)]), Limits{})
+			if err == nil || strings.Contains(err.Error(), mark) {
+				t.Errorf("Decode of the document cut there = %v, want an error that quotes nothing", err)
+			}
+		})
+	}
+	good = example3(t)
+	for name, edit := range map[string][2]string{
+		"an order's type": {`"orders":[{"type":"official"`, `"orders":[{"type":"` + mark + `"`},
+		"an order's rule": {`"type":"dvd","id":2`, `"type":"` + mark + `","id":1`},
+		"records":         {`"records":"aired"`, `"records":"` + mark + `"`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := decodeEdit(t, good, edit); !errors.Is(err, ErrInvalid) || strings.Contains(err.Error(), mark) {
+				t.Errorf("Decode = %v, want ErrInvalid that quotes nothing", err)
+			}
+		})
+	}
+}
+
+// lastReader returns b and err in one read, then io.EOF.
+type lastReader struct {
+	err error
+	b   string
+}
+
+func (l *lastReader) Read(p []byte) (int, error) {
+	n := copy(p, l.b)
+	l.b = l.b[n:]
+	switch {
+	case n == 0:
+		return 0, io.EOF
+	case l.b == "":
+		return n, l.err
+	}
+	return n, nil
 }
 
 // chunkReader reads b at most n bytes at a time.

@@ -37,12 +37,12 @@ type schemaRule struct {
 
 var schemaRules = []schemaRule{
 	{
-		name: "the bytes UTF-8", refused: regexp.MustCompile(`document is not UTF-8`),
+		name: "the bytes UTF-8, and no escape that is half a surrogate pair", refused: regexp.MustCompile(`not JSON in UTF-8`),
 		accepted: [][2]string{{`"notice":"a`, "\"notice\":\"\uFFFD翼a"}},
-		broken:   [][2]string{{`"notice":"a`, "\"notice\":\"\xffa"}, {`"notice":"a`, "\"notice\":\"\xed\xa0\x80a"}},
+		broken:   [][2]string{{`"notice":"a`, "\"notice\":\"\xffa"}, {`"notice":"a`, "\"notice\":\"\xed\xa0\x80a"}, {`"notice":"a`, `"notice":"\ud800a`}},
 	},
 	{
-		name: "no key repeated in an object, even in another case", refused: regexp.MustCompile(`is repeated|duplicate object key`),
+		name: "no key repeated in an object, even in another case", refused: regexp.MustCompile(`is repeated`),
 		accepted: [][2]string{{`{"anidb_id":12,`, `{"future":1,"anidb_id":12,`}},
 		broken: [][2]string{
 			{`{"anidb_id":12,`, `{"anidb_id":12,"anidb_id":12,`},
@@ -548,11 +548,12 @@ func mutate(t *tree, key, at string, emit func(where string, keeps bool)) {
 		open := bytes.TrimSuffix(quote(s), []byte(`"`))
 		for _, v := range [][]byte{
 			quote(strings.Repeat("翼", 256)), quote(strings.Repeat("翼", 257)), quote(strings.Repeat("🎌", 257)),
-			quote(s + "é"), quote(s + "\uFFFD"), append(slices.Clone(open), `\ud800"`...), append(slices.Clone(open), `\u0041"`...),
+			quote(s + "é"), quote(s + "\uFFFD"), append(slices.Clone(open), `\ud83c\udf8c"`...), append(slices.Clone(open), `\u0041"`...),
 		} {
 			replace(fmt.Sprintf("%.24q", v), &tree{scalar: v}, free)
 		}
 		replace("an invalid byte", &tree{scalar: append(slices.Clone(open), "\xff\""...)}, false)
+		replace("half a surrogate pair", &tree{scalar: append(slices.Clone(open), `\ud800"`...)}, false)
 	case t.delim == 0 && t.scalar[0] != 't' && t.scalar[0] != 'f' && t.scalar[0] != 'n':
 		n, _ := strconv.Atoi(string(t.scalar))
 		for _, s := range []string{strconv.Itoa(n - 1), strconv.Itoa(n + 1), string(t.scalar) + ".0", string(t.scalar) + "e0", "-" + string(t.scalar)} {

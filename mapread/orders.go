@@ -99,7 +99,7 @@ func (w *walker) records(what string, dst *string) error {
 	case RecordsAired, RecordsOwn, RecordsMixed:
 		return nil
 	}
-	return fmt.Errorf("%s %.32q is not aired, own or mixed", what, *dst)
+	return fmt.Errorf("%s is not aired, own or mixed", what)
 }
 
 func (w *walker) seasonCounts(what string, dst *[]SeasonCount) error {
@@ -175,7 +175,7 @@ func checkSeriesRow(s *SeriesOrders) error {
 		return err
 	}
 	if s.Orders[0].Type != Official {
-		return fmt.Errorf("orders[0] is %.32q, not the official order", s.Orders[0].Type)
+		return errors.New("orders[0] is not the official order")
 	}
 	aired, err := airedIDs(&s.Orders[0])
 	if err != nil {
@@ -186,7 +186,7 @@ func checkSeriesRow(s *SeriesOrders) error {
 		o := &s.Orders[i]
 		switch {
 		case types[o.Type]:
-			return fmt.Errorf("orders[%d]: type %.32q appears twice", i, o.Type)
+			return fmt.Errorf("orders[%d]: its type appears twice", i)
 		case ids[o.ID]:
 			return fmt.Errorf("orders[%d]: type id %d appears twice", i, o.ID)
 		case i > 1 && o.ID < s.Orders[i-1].ID:
@@ -194,7 +194,7 @@ func checkSeriesRow(s *SeriesOrders) error {
 		}
 		types[o.Type], ids[o.ID] = true, true
 		if err := checkOrder(o, aired); err != nil {
-			return fmt.Errorf("orders[%d] (%.32q): %w", i, o.Type, err)
+			return fmt.Errorf("orders[%d]: %w", i, err)
 		}
 	}
 	return nil

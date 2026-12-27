@@ -2,6 +2,15 @@
 
 Each section below is one change that needs an edit in your code, newest first. To see the steps between the version you pin and the one you move to, run `git diff mapread/<old tag>..mapread/<new tag> -- mapread/docs/migrating.md` in a clone of this repository, for example `git diff mapread/v0.3.4-dev.1..mapread/v0.4.0-dev.3 -- mapread/docs/migrating.md`.
 
+## A broken file gets one answer
+
+`Decode` reads the file with Go's `encoding/json/jsontext`. Every file the dataset has published is read as before. A broken file now gets the same refusal however its bytes arrive, where two readings of one file could refuse it as another version and as not a document.
+
+1. Update a test or a log filter that matches the text of a `Decode` error. An error now names the place and never quotes the file: a repeated name says `anime[3]: a member name is repeated`, and malformed JSON says `anime[3]: not JSON in UTF-8 at byte 412`. The errors to match with `errors.Is`, and `Refusal`, are the same.
+2. Expect `ErrInvalid` for a file that repeats a name inside a member this version does not know, and `ErrNotDocument` for one with half a surrogate pair in an escape, such as `\ud800`. Both were read before.
+
+`github.com/cplieger/go/jsonx` is no longer a dependency.
+
 ## The census counts TheTVDB's episode ids
 
 `Census` has a seventh count, `TVDBEpisodeIDs`, in JSON `tvdb_episode_ids`. A program that only reads the file changes nothing. If yours publishes the file:
