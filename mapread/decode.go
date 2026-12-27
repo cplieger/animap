@@ -755,6 +755,18 @@ func (w *walker) kind(what string, dst *Kind) error {
 	return nil
 }
 
+func (w *walker) share(what string, dst *Share) error {
+	var s string
+	if err := w.str(what, &s); err != nil {
+		return err
+	}
+	*dst = Share(s)
+	if *dst != SharePart && *dst != ShareRepeat {
+		return fmt.Errorf("%s is not part or repeat", what)
+	}
+	return nil
+}
+
 func (w *walker) typ(what string, dst *string) error {
 	if err := w.str(what, dst); err != nil {
 		return err
@@ -859,6 +871,8 @@ func (w *walker) run(what string, r *Run) error {
 		return fmt.Errorf("%s starts at %d after its end %d", what, r.Start, r.End)
 	case r.AniDBEpisodeIDs != nil && len(r.AniDBEpisodeIDs) != r.End-r.Start+1:
 		return fmt.Errorf("%s has %d AniDB episode ids for %d episodes", what, len(r.AniDBEpisodeIDs), r.End-r.Start+1)
+	case r.TMDBMoviesShare != "" && r.TMDBMovies == nil:
+		return fmt.Errorf("%s has tmdb_movies_share and no tmdb_movies", what)
 	}
 	return targetSpans(what, r)
 }
@@ -887,6 +901,8 @@ func (w *walker) runMember(what string, r *Run, key string) (bool, error) {
 		})
 	case "tmdb_movies":
 		return true, w.ascendingInts(what+".tmdb_movies", &r.TMDBMovies)
+	case "tmdb_movies_share":
+		return w.only3(what+".tmdb_movies_share", func() error { return w.share(what+".tmdb_movies_share", &r.TMDBMoviesShare) })
 	}
 	return false, nil
 }
@@ -895,9 +911,7 @@ func (w *walker) runMember(what string, r *Run, key string) (bool, error) {
 // episode id per episode when it has them, and its last landing, its
 // episode plus the span less one, at most maxNumber; one TMDB episode id
 // per episode, and its last landing the same; and one TVDB record per
-// episode in each order-only object, an episode naming a record once. A
-// record-form target has no slot yet: orderTable.fill holds its records to
-// the official order and then sets it.
+// episode in each order-only object, an episode naming a record once.
 func targetSpans(what string, r *Run) error {
 	span := r.End - r.Start + 1
 	if r.TVDB != nil {
@@ -967,10 +981,8 @@ func (w *walker) episodeIDs(what string, dst *[]int) error {
 	return err
 }
 
-// targets reads a run's TVDB targets, each with an optional series and
-// default. A version 2 target names its season and episode, and may hold
-// ids; a version 3 target holds either episode_ids (the record form) or a
-// season and an episode (the slot form).
+// targets reads a run's TVDB targets, each with its season and episode, and
+// an optional series, episode_ids, default and share.
 func (w *walker) targets(what string, dst *[]Target) error {
 	_, err := w.array(what, func(i int) error {
 		at := fmt.Sprintf("%s[%d]", what, i)
@@ -987,17 +999,14 @@ func (w *walker) targets(what string, dst *[]Target) error {
 				return true, w.episodeIDs(at+".episode_ids", &t.EpisodeIDs)
 			case "default":
 				return true, w.isTrue(at+".default", &t.Default)
+			case "share":
+				return w.only3(at+".share", func() error { return w.share(at+".share", &t.Share) })
 			}
 			return false, nil
 		})
-		slot := t.Season >= 0 || t.Episode > 0
 		switch {
 		case err != nil:
 			return err
-		case w.v3 && t.EpisodeIDs != nil && slot:
-			return fmt.Errorf("%s has episode_ids and a season or episode, so it is neither the record nor the slot form", at)
-		case w.v3 && t.EpisodeIDs != nil:
-			t.Season = 0
 		case t.Season < 0 || t.Episode == 0:
 			return fmt.Errorf("%s needs season and episode", at)
 		}

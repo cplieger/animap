@@ -130,7 +130,7 @@ func (js jsonSchema) prop(t *testing.T, name string) jsonSchema {
 // defines. The schema describes the published format, version 2, so it
 // names none of them; mapread's types hold them for the version 3
 // documents it reads.
-var version3Members = map[string][]string{"document": {"tvdb"}, "anime": {"tmdb_tv_id"}, "run": {"tmdb_tv", "tvdb_order_only"}}
+var version3Members = map[string][]string{"document": {"tvdb"}, "anime": {"tmdb_tv_id"}, "run": {"tmdb_tv", "tvdb_order_only", "tmdb_movies_share"}, "target": {"share"}}
 
 // The JSON Schema and mapread's types name the same members at every
 // level, the version 3 members aside; member names only, never the values

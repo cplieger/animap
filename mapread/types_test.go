@@ -77,16 +77,25 @@ func TestRunExtendedBy(t *testing.T) {
 	if withIDsRun.ExtendedBy(&Run{Kind: Regular, Start: 2, End: 2, TVDB: targets(at(1, 2))}) {
 		t.Error("ExtendedBy of a run with TVDB episode ids by one without = true, want false")
 	}
+	film := Run{Kind: Regular, Start: 1, End: 1, TMDBMovies: []int{30}, TMDBMoviesShare: SharePart}
+	part := Run{Kind: Regular, Start: 1, End: 1, TVDB: targets(Target{Season: 1, Episode: 1, Share: SharePart})}
+	for share, want := range map[Share]bool{SharePart: true, ShareRepeat: false, "": false} {
+		if got := part.ExtendedBy(&Run{Kind: Regular, Start: 2, End: 2, TVDB: targets(Target{Season: 1, Episode: 2, Share: share})}); got != want {
+			t.Errorf("ExtendedBy of a part and the next slot's share %q = %t, want %t", share, got, want)
+		}
+		if got := film.ExtendedBy(&Run{Kind: Regular, Start: 2, End: 2, TMDBMovies: []int{30}, TMDBMoviesShare: share}); got != want {
+			t.Errorf("ExtendedBy of a part of a film and its share %q = %t, want %t", share, got, want)
+		}
+	}
 	unstated := Run{Kind: Other, Start: 1, End: 1}
 	if !unstated.ExtendedBy(&Run{Kind: Other, Start: 2, End: 2}) {
 		t.Error("ExtendedBy of two runs stating nothing = false, want true")
 	}
 }
 
-// On version 3 members, ExtendedBy holds a record-form target, whose slot
-// Decode fills, to its form and the next aired slot; order-only objects to
-// their series; and TMDB TV statements to their form, show, season and the
-// next episode.
+// On version 3 members, ExtendedBy holds a target to its ids or none and the
+// next slot, order-only objects to their series, and TMDB TV statements to
+// their form, show, season and the next episode.
 func TestRunExtendedByVersion3(t *testing.T) {
 	record := func(episode, id int) Target { return Target{Season: 1, Episode: episode, EpisodeIDs: []int{id}} }
 	tmdb := func(ts ...TMDBTarget) *[]TMDBTarget {
@@ -109,8 +118,9 @@ func TestRunExtendedByVersion3(t *testing.T) {
 		want bool
 	}{
 		{"the next slot and episode on every member", next(targets(record(2, 9002)), tmdb(onShow(0, 1, 2, 50002)), only(0, 9102)), true},
-		{"a record-form target at another slot", next(targets(record(3, 9003)), tmdb(onShow(0, 1, 2, 50002)), only(0, 9102)), false},
-		{"a slot-form target at the next slot", next(targets(at(1, 2)), tmdb(onShow(0, 1, 2, 50002)), only(0, 9102)), false},
+		{"a target with ids at another slot", next(targets(record(3, 9003)), tmdb(onShow(0, 1, 2, 50002)), only(0, 9102)), false},
+		{"a target of another share", next(targets(Target{Season: 1, Episode: 2, EpisodeIDs: []int{9002}, Share: SharePart}), tmdb(onShow(0, 1, 2, 50002)), only(0, 9102)), false},
+		{"a target with no ids at the next slot", next(targets(at(1, 2)), tmdb(onShow(0, 1, 2, 50002)), only(0, 9102)), false},
 		{"a TMDB target on another show", next(targets(record(2, 9002)), tmdb(onShow(801, 1, 2, 50002)), only(0, 9102)), false},
 		{"a TMDB target on another season", next(targets(record(2, 9002)), tmdb(onShow(0, 2, 2, 50002)), only(0, 9102)), false},
 		{"a TMDB target not one on", next(targets(record(2, 9002)), tmdb(onShow(0, 1, 3, 50002)), only(0, 9102)), false},

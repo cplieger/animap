@@ -46,7 +46,7 @@ func BenchmarkMovies(b *testing.B) {
 }
 
 // BenchmarkNewIndexWideRuns indexes rows whose one run spans every
-// regular number on one slot-form target and lists no per-episode id: the
+// regular number on one target and lists no per-episode id: the
 // work follows the rows, not the numbers their runs span.
 func BenchmarkNewIndexWideRuns(b *testing.B) {
 	doc := &Document{Version: 2}

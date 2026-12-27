@@ -1,6 +1,7 @@
 package mapread
 
 import (
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
@@ -119,7 +120,7 @@ func TestOrderLookups(t *testing.T) {
 		{"InOrder of a record the order drops", x.InOrder(500, "dvd", 9101), []OrderSlot(nil)},
 		{"InOrder of an order the row lacks", x.InOrder(500, "absolute", 9001), []OrderSlot(nil)},
 		{"InOrder on a dead row", x.InOrder(600, "official", 9001), []OrderSlot(nil)},
-		{"AtOrderSlot of a record-form target's record", x.AtOrderSlot("dvd", TVDBEpisode{500, 1, 2}), []OrderLanding{{landing(100, Regular, 2, 1002, false), 9002}}},
+		{"AtOrderSlot of a target's record", x.AtOrderSlot("dvd", TVDBEpisode{500, 1, 2}), []OrderLanding{{landing(100, Regular, 2, 1002, false), 9002}}},
 		{"AtOrderSlot of a special's record", x.AtOrderSlot("dvd", TVDBEpisode{500, 2, 2}), []OrderLanding{{landing(100, Special, 1, 1011, false), 9000}}},
 		{"AtOrderSlot of an order-only record", x.AtOrderSlot("alternate", TVDBEpisode{500, 1, 2}), []OrderLanding{{only, 9101}}},
 		{"AtOrderSlot of a slot the order lacks", x.AtOrderSlot("official", TVDBEpisode{500, 9, 9}), []OrderLanding(nil)},
@@ -128,10 +129,10 @@ func TestOrderLookups(t *testing.T) {
 		{"OrderOnly of an episode with one", x.OrderOnly(Ref{AniDB: 100, Kind: Regular, Number: 2}), []TVDBRecord{{500, 9101}}},
 		{"OrderOnly of an episode with none", x.OrderOnly(Ref{AniDB: 100, Kind: Regular, Number: 1}), []TVDBRecord(nil)},
 		{"OrderOnly of an anime with no row", x.OrderOnly(Ref{AniDB: 9, Kind: Regular, Number: 1}), []TVDBRecord(nil)},
-		{"AtTVDBEpisodeID of a record-form target's record", x.AtTVDBEpisodeID(9001), []Landing{landing(100, Regular, 1, 1001, false)}},
+		{"AtTVDBEpisodeID of a target's record", x.AtTVDBEpisodeID(9001), []Landing{landing(100, Regular, 1, 1001, false)}},
 		{"AtTVDBEpisodeID of an order-only record", x.AtTVDBEpisodeID(9101), []Landing{only}},
 		{"AtTVDBEpisodeID of a season id", x.AtTVDBEpisodeID(7001), []Landing(nil)},
-		{"AtTVDB of a slot-form default target", x.AtTVDB(TVDBEpisode{500, 0, 2}), []Landing{landing(100, Special, 2, 1012, true)}},
+		{"AtTVDB of a default target with no ids", x.AtTVDB(TVDBEpisode{500, 0, 2}), []Landing{landing(100, Special, 2, 1012, true)}},
 		{"Series of a live row", x.Series(500), []Span{{TVDBEpisode{500, 1, 1}, TVDBEpisode{500, 1, 3}, 100, true}}},
 		{"Series of a dead row", x.Series(600), []Span{{TVDBEpisode{600, 1, 1}, TVDBEpisode{600, 1, 1}, 200, true}}},
 	} {
@@ -259,5 +260,97 @@ func TestContentHashCoversTheTable(t *testing.T) {
 	}
 	if hash(good) == hash(strings.Replace(good, `"name":"Regional Order"`, `"name":"Regional"`, 1)) {
 		t.Error("ContentHash is alike for documents whose tables differ")
+	}
+}
+
+// A share reaches every lookup that places an AniDB episode, and leaves the
+// episode in it; version 3 alone has it, and Encode writes it back.
+func TestShare(t *testing.T) {
+	good := example3(t)
+	body := strings.NewReplacer(
+		ex3Run200, `{"kind":"regular","start":1,"end":1,"tvdb":[{"series":500,"season":1,"episode":1,"episode_ids":[9001],"share":"repeat"}],"tmdb_movies":[30],"tmdb_movies_share":"part"}`,
+		`"tvdb":[{"season":0,"episode":2,"default":true}]`, `"tvdb":[{"season":0,"episode":2,"default":true,"share":"part"}]`,
+	).Replace(good)
+	doc, err := Decode(strings.NewReader(body), DefaultLimits())
+	if err != nil {
+		t.Fatalf("Decode = %v", err)
+	}
+	if got, err := Encode(doc); err != nil || string(got) != body {
+		t.Errorf("Encode = %s, %v; want %s", got, err, body)
+	}
+	x := NewIndex(doc)
+	repeat, special := landing(200, Regular, 1, 0, false), landing(100, Special, 2, 1012, true)
+	repeat.Share, special.Share = ShareRepeat, SharePart
+	film := landing(200, Regular, 1, 0, false)
+	film.Share = SharePart
+	whole := landing(100, Regular, 1, 1001, false)
+	ep, _ := x.Episode(Ref{AniDB: 200, Kind: Regular, Number: 1})
+	other, _ := x.Episode(Ref{AniDB: 100, Kind: Regular, Number: 1})
+	for _, tc := range []struct {
+		name string
+		got  any
+		want any
+	}{
+		{"AtTVDB of a slot with a whole and a repeat", x.AtTVDB(TVDBEpisode{500, 1, 1}), []Landing{whole, repeat}},
+		{"AtTVDBEpisodeID of the same", x.AtTVDBEpisodeID(9001), []Landing{whole, repeat}},
+		{"AtTVDB of a part by default", x.AtTVDB(TVDBEpisode{500, 0, 2}), []Landing{special}},
+		{"AtOrderSlot of the same record", x.AtOrderSlot("dvd", TVDBEpisode{500, 1, 1}), []OrderLanding{{whole, 9001}, {repeat, 9001}}},
+		{"AtTMDBMovie of a film in parts", x.AtTMDBMovie(30), []Landing{film}},
+		{"Episode's placement", ep.TVDB.Placements, []Placement{{TVDBEpisode: TVDBEpisode{500, 1, 1}, ID: 9001, Share: ShareRepeat}}},
+		{"Episode's share of its movie", ep.TMDBMoviesShare, SharePart},
+		{"Episode's share of a whole", []Share{other.TVDB.Placements[0].Share, other.TMDBMoviesShare}, []Share{"", ""}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if !reflect.DeepEqual(tc.got, tc.want) {
+				t.Errorf("got %+v, want %+v", tc.got, tc.want)
+			}
+		})
+	}
+	// One episode on two slots and one film of two anime keep each mark at
+	// its own.
+	doc, err = Decode(strings.NewReader(strings.NewReplacer(
+		ex3Run200, `{"kind":"regular","start":1,"end":1,"tvdb":[{"series":500,"season":1,"episode":1,"episode_ids":[9001],"share":"repeat"},{"season":1,"episode":1,"share":"part"}],"tmdb_movies":[30],"tmdb_movies_share":"part"}`,
+		`,"tvdb":[{"season":0,"episode":2,"default":true}]`, `,"tvdb":[{"season":0,"episode":2,"default":true}],"tmdb_movies":[30],"tmdb_movies_share":"repeat"`,
+	).Replace(good)), DefaultLimits())
+	if err != nil {
+		t.Fatalf("Decode of two marks = %v", err)
+	}
+	x = NewIndex(doc)
+	ep, _ = x.Episode(Ref{AniDB: 200, Kind: Regular, Number: 1})
+	if want := []Placement{{TVDBEpisode: TVDBEpisode{500, 1, 1}, ID: 9001, Share: ShareRepeat}, {TVDBEpisode: TVDBEpisode{600, 1, 1}, Share: SharePart}}; !reflect.DeepEqual(ep.TVDB.Placements, want) {
+		t.Errorf("placements = %+v, want %+v", ep.TVDB.Placements, want)
+	}
+	special = landing(100, Special, 2, 1012, false)
+	special.Share = ShareRepeat
+	if got, want := x.AtTMDBMovie(30), []Landing{special, film}; !reflect.DeepEqual(got, want) {
+		t.Errorf("AtTMDBMovie = %+v, want %+v", got, want)
+	}
+	// Each episode of a run has its mark.
+	doc, err = decodeEdit(t, good, [2]string{`"last":{"regular":1},"episodes":[` + ex3Run200, `"last":{"regular":3},"episodes":[{"kind":"regular","start":1,"end":3,"tmdb_movies":[38142],"tmdb_movies_share":"part"}`})
+	if err != nil {
+		t.Fatalf("Decode of a film in three parts = %v", err)
+	}
+	var parts []Landing
+	for n := range 3 {
+		l := landing(200, Regular, n+1, 0, false)
+		l.Share = SharePart
+		parts = append(parts, l)
+	}
+	if got := NewIndex(doc).AtTMDBMovie(38142); !reflect.DeepEqual(got, parts) {
+		t.Errorf("AtTMDBMovie of a film in three parts = %+v, want %+v", got, parts)
+	}
+	v2 := encodeSample(t)
+	for name, edit := range map[string][2]string{
+		"share":             {`"tvdb":[{"season":0,"episode":5}]`, `"tvdb":[{"season":0,"episode":5,"share":"part"}]`},
+		"tmdb_movies_share": {`"tmdb_movies":[30,31]`, `"tmdb_movies":[30,31],"tmdb_movies_share":"part"`},
+	} {
+		t.Run("version 2 with "+name, func(t *testing.T) {
+			if !strings.Contains(v2, edit[0]) {
+				t.Fatalf("Setup: the sample lacks %s", edit[0])
+			}
+			if _, err := Decode(strings.NewReader(strings.Replace(v2, edit[0], edit[1], 1)), DefaultLimits()); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), name+" is a version 3 member") {
+				t.Errorf("Decode = %v, want ErrInvalid naming %s as a version 3 member", err, name)
+			}
+		})
 	}
 }

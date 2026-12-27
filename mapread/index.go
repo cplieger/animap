@@ -44,10 +44,11 @@ type TVDBRecord struct{ Series, ID int }
 
 // Placement is a TVDB episode an AniDB episode lands on, as an Index
 // answers it: its series resolved, never 0; ID its TVDB episode id, 0 when
-// the document does not hold it; and Default when it rests only on a
-// default, not on a stated placement.
+// the document does not hold it; Default when it rests only on a
+// default, not on a stated placement; and Share how much of it the episode is.
 type Placement struct {
 	TVDBEpisode
+	Share   Share
 	ID      int
 	Default bool
 }
@@ -69,9 +70,10 @@ type AniDBEpisode struct {
 // Landing is an AniDB episode found on a TVDB or TMDB TV episode, a TVDB
 // record or a TMDB movie. Default marks a TVDB placement that rests only
 // on a default; OrderOnly one found through a record only a non-official
-// order places.
+// order places; and Share how much of the TVDB episode or movie it is.
 type Landing struct {
 	AniDBEpisode
+	Share     Share
 	Default   bool
 	OrderOnly bool
 }
@@ -124,14 +126,15 @@ type TMDBStatement struct {
 
 // Episode is an AniDB episode's TVDB statement, nil when it is off TVDB,
 // its TMDB TV statement, nil on a version 2 index, the TMDB movies it is,
-// nil for none stated, and what AniDB's list says of it: ID is its AniDB
+// nil for none stated, with its share of them, and what AniDB's list says of it: ID is its AniDB
 // episode id when Listing is Listed, else 0.
 type Episode struct {
-	TVDB       *Statement
-	TMDBTV     *TMDBStatement
-	TMDBMovies []int
-	Listing    Listing
-	ID         int
+	TVDB            *Statement
+	TMDBTV          *TMDBStatement
+	TMDBMoviesShare Share
+	TMDBMovies      []int
+	Listing         Listing
+	ID              int
 }
 
 // EntryEpisode is entry episode Number (from 1) and the AniDB episodes it
@@ -144,8 +147,9 @@ type EntryEpisode struct {
 // Routes are what an entry reaches through its parts. TVDB is, per part,
 // the series its episodes land on in landing order, or its anime's TVDBID
 // when none of them lands, each once. Films are the works its AniDB
-// episodes are, ordered by each one's first episode in entry order, and
-// NoFilm counts its AniDB episodes that state no film.
+// episodes are, ordered by each one's first episode in entry order, those that
+// are only a part or a repeat of one too, and NoFilm counts its AniDB
+// episodes that state no film.
 type Routes struct {
 	TVDB   []int
 	Films  []FilmRoute
@@ -360,7 +364,7 @@ func (x *Index) Episode(ref Ref) (Episode, bool) {
 		ep.Listing = NotListed
 	}
 	if r != nil {
-		ep.TMDBMovies = slices.Clone(r.TMDBMovies)
+		ep.TMDBMovies, ep.TMDBMoviesShare = slices.Clone(r.TMDBMovies), r.TMDBMoviesShare
 	}
 	return ep, true
 }
@@ -398,7 +402,7 @@ func tvdbStatement(a *Anime, r *Run, n int) *Statement {
 	off := n - r.Start
 	s := &Statement{State: Lands, Placements: make([]Placement, 0, len(*r.TVDB))}
 	for _, t := range *r.TVDB {
-		p := Placement{TVDBEpisode: TVDBEpisode{t.on(a.TVDBID), t.Season, t.Episode + off}, Default: t.Default}
+		p := Placement{TVDBEpisode: TVDBEpisode{t.on(a.TVDBID), t.Season, t.Episode + off}, Default: t.Default, Share: t.Share}
 		if t.EpisodeIDs != nil {
 			p.ID = t.EpisodeIDs[off]
 		}
@@ -744,15 +748,18 @@ func (x *Index) AtTMDBTVEpisodeID(id int) []Landing {
 	return x.AtTMDBTV(ep)
 }
 
-// located is a run target: rowRef with the slot as its key, and whether it
-// rests only on a default.
+// located is a run target: rowRef with the slot as its key, whether it
+// rests only on a default, and its share of the slot.
 type located interface {
 	rowRef
 	byDefault() bool
+	share() Share
 }
 
 func (t Target) byDefault() bool   { return t.Default }
+func (t Target) share() Share      { return t.Share }
 func (TMDBTarget) byDefault() bool { return false }
+func (TMDBTarget) share() Share    { return "" }
 
 // landingsAt is every episode of rows' runs whose targets, which list
 // gives with their row's id, land on slot at of on, sorted as AtTVDB.
@@ -766,7 +773,7 @@ func landingsAt[T located](x *Index, rows []int, on int, at OrderSlot, list func
 			for _, t := range ts {
 				season, episode := t.key()
 				if off := at.Episode - episode; t.on(row) == on && season == at.Season && off >= 0 && off <= r.End-r.Start {
-					out = append(out, Landing{AniDBEpisode: episodeAt(a.AniDBID, r, off), Default: t.byDefault()})
+					out = append(out, Landing{AniDBEpisode: episodeAt(a.AniDBID, r, off), Default: t.byDefault(), Share: t.share()})
 				}
 			}
 		}
@@ -864,7 +871,7 @@ func (x *Index) AtTMDBMovie(id int) []Landing {
 				continue
 			}
 			for off := range r.End - r.Start + 1 {
-				out = append(out, Landing{AniDBEpisode: episodeAt(a.AniDBID, r, off)})
+				out = append(out, Landing{AniDBEpisode: episodeAt(a.AniDBID, r, off), Share: r.TMDBMoviesShare})
 			}
 		}
 	}

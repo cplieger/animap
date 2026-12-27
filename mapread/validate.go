@@ -10,9 +10,8 @@ import (
 // their row, the TVDB and TMDB TV episode ids across rows, every part
 // against the anime it names, and against lim.MaxEpisodes the episodes the
 // parts name and those the runs' movies name. On a version 3 document it
-// first reads the TVDB table, fills each record-form target's slot from it
-// and holds the order-only records to it, then holds every table row to a
-// series the anime name.
+// first reads the TVDB table, holds the targets' and the order-only records
+// to it, then holds every table row to a series the anime name.
 func validate(doc *Document, lim Limits) error {
 	var table *orderTable
 	if doc.Version == version3 {
@@ -45,21 +44,17 @@ func validate(doc *Document, lim Limits) error {
 	return validateEntries(doc.Entries, byID, lim)
 }
 
-// checkRow holds row a to its runs and, on version 3, to the table,
-// table being nil on version 2: it fills each record-form target's slot
-// from the table before the run checks and holds the order-only records
-// to it after them. It then adds the row's TVDB and TMDB TV episode ids
-// to the sets that span the rows.
+// checkRow holds row a to its runs and, on version 3, its records to the
+// table, table being nil on version 2. It then adds the row's TVDB and TMDB
+// TV episode ids to the sets that span the rows.
 func checkRow(table *orderTable, a *Anime, tvdb bijection[TVDBEpisode], tmdb bijection[TMDBEpisode]) error {
-	if table != nil {
-		if err := table.fillRecords(a); err != nil {
-			return err
-		}
-	}
 	if err := validateRuns(a); err != nil {
 		return err
 	}
 	if table != nil {
+		if err := table.records(a); err != nil {
+			return err
+		}
 		if err := table.orderOnly(a); err != nil {
 			return err
 		}

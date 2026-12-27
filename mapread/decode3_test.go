@@ -2,13 +2,15 @@ package mapread
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"os"
 	"reflect"
 	"testing"
 )
 
-// The design's version 3 example decodes, and Decode fills each
-// record-form target's slot from the table's official order.
+// The version 3 example decodes to the members it holds.
 func TestDecodeVersion3Example(t *testing.T) {
 	f, err := os.Open("testdata/example-v3.json")
 	if err != nil {
@@ -42,42 +44,44 @@ func TestDecodeVersion3Example(t *testing.T) {
 	}
 }
 
-// Encode writes the decoded version 3 example back byte for byte, with no
-// slot on a record-form target, and ContentHash hashes the decoded copy as
-// the same document built with no slots, as a writer builds it.
+// Encode writes the decoded version 3 example back byte for byte.
 func TestEncodeVersion3Example(t *testing.T) {
 	b, err := os.ReadFile("testdata/example-v3.json")
 	if err != nil {
 		t.Fatal(err)
 	}
-	decode := func(t *testing.T) *Document {
-		t.Helper()
-		doc, err := Decode(bytes.NewReader(b), DefaultLimits())
-		if err != nil {
-			t.Fatal(err)
-		}
-		return doc
-	}
-	doc := decode(t)
-	got, err := Encode(doc)
-	if err != nil || !bytes.Equal(got, b) {
-		t.Errorf("Encode(Decode(example-v3.json)) = %s, %v; want the file", got, err)
-	}
-	built := decode(t)
-	for i := range built.Anime {
-		for j := range built.Anime[i].Episodes {
-			for k, tg := range built.Anime[i].Episodes[j].targets() {
-				if tg.EpisodeIDs != nil {
-					(*built.Anime[i].Episodes[j].TVDB)[k].Season, (*built.Anime[i].Episodes[j].TVDB)[k].Episode = 0, 0
-				}
-			}
-		}
-	}
-	want, err := ContentHash(doc)
+	doc, err := Decode(bytes.NewReader(b), DefaultLimits())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if h, err := ContentHash(built); err != nil || h != want {
-		t.Errorf("ContentHash(built) = %s, %v; want the decoded copy's %s", h, err, want)
+	if got, err := Encode(doc); err != nil || !bytes.Equal(got, b) {
+		t.Errorf("Encode(Decode(example-v3.json)) = %s, %v; want the file", got, err)
+	}
+}
+
+// ContentHash of the version 3 example is the hash of its own members, less
+// generated_at and sources, in name order.
+func TestContentHashVersion3Example(t *testing.T) {
+	b, err := os.ReadFile("testdata/example-v3.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var members map[string]json.RawMessage
+	if err := json.Unmarshal(b, &members); err != nil {
+		t.Fatal(err)
+	}
+	delete(members, "generated_at")
+	delete(members, "sources")
+	data, err := json.Marshal(members)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(data)
+	doc, err := Decode(bytes.NewReader(b), DefaultLimits())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := ContentHash(doc); err != nil || got != hex.EncodeToString(sum[:]) {
+		t.Errorf("ContentHash = %s, %v; want %x", got, err, sum)
 	}
 }

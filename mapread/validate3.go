@@ -104,22 +104,17 @@ func (t *orderTable) live(series int) *tableRow {
 	return nil
 }
 
-// fillRecords gives each record-form target of a's runs its official slot
-// from the table: every record in its series' official order on a live
-// row, the only record of its slot, consecutive records at consecutive
-// episodes of one season.
-func (t *orderTable) fillRecords(a *Anime) error {
+// records holds each target of a's runs that names its records, whose runs
+// validateRuns already checked, to the table: every record in its series'
+// official order on a live row, at the target's own season and episode, and
+// alone there.
+func (t *orderTable) records(a *Anime) error {
 	for i := range a.Episodes {
-		r := &a.Episodes[i]
-		if r.TVDB == nil {
-			continue
-		}
-		for j := range *r.TVDB {
-			tg := &(*r.TVDB)[j]
+		for j, tg := range a.Episodes[i].targets() {
 			if tg.EpisodeIDs == nil {
 				continue
 			}
-			if err := t.fill(tg, tg.on(a.TVDBID)); err != nil {
+			if err := t.target(&tg, tg.on(a.TVDBID)); err != nil {
 				return fmt.Errorf("episodes[%d].tvdb[%d]: %w", i, j, err)
 			}
 		}
@@ -127,12 +122,11 @@ func (t *orderTable) fillRecords(a *Anime) error {
 	return nil
 }
 
-func (t *orderTable) fill(tg *Target, series int) error {
+func (t *orderTable) target(tg *Target, series int) error {
 	row := t.live(series)
 	if row == nil {
 		return fmt.Errorf("names its records on series %d, which has no live row in tvdb", series)
 	}
-	first := orderSlot{}
 	for i, id := range tg.EpisodeIDs {
 		at, ok := row.aired[id]
 		switch {
@@ -140,13 +134,10 @@ func (t *orderTable) fill(tg *Target, series int) error {
 			return fmt.Errorf("record %d is not in series %d's official order", id, series)
 		case row.held[at] > 1:
 			return fmt.Errorf("record %d shares its official slot S%dE%d with another record", id, at.season, at.episode)
-		case i == 0:
-			first = at
-		case at != orderSlot{first.season, first.episode + i}:
-			return fmt.Errorf("record %d is not at the official slot after record %d", id, tg.EpisodeIDs[i-1])
+		case at != orderSlot{tg.Season, tg.Episode + i}:
+			return fmt.Errorf("record %d is at the official slot S%dE%d, not S%dE%d", id, at.season, at.episode, tg.Season, tg.Episode+i)
 		}
 	}
-	tg.Season, tg.Episode = first.season, first.episode
 	return nil
 }
 
