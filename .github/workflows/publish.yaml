@@ -30,7 +30,7 @@ on:
         type: string
         default: ""
       approved_sha256:
-        description: The sha256 of the one export allowed to change the format's version
+        description: The sha256, in lower-case hex, of the one export allowed to change the format's version
         type: string
         default: ""
       export_tag:

@@ -251,7 +251,24 @@ func TestVerifyWithNoComparableRelease(t *testing.T) {
 
 // A change of the format's version, up or back, passes only with the checksum of exactly that file.
 func TestVerifyChangesTheVersionOnlyWhenApproved(t *testing.T) {
-	two, three := write(t, fresh(t)), write(t, freshOf(t, "../../mapread/testdata/example-v3.json"))
+	doc := fresh(t)
+	var rows []mapread.SeriesOrders
+	for i := range doc.Anime {
+		for j := range doc.Anime[i].Episodes {
+			if r := &doc.Anime[i].Episodes[j]; r.TVDB != nil {
+				for k := range *r.TVDB {
+					(*r.TVDB)[k].EpisodeIDs = nil // version 3 wants each record in its series' official order
+				}
+			}
+		}
+		for _, id := range doc.Anime[i].TVDBSeries() {
+			rows = append(rows, mapread.SeriesOrders{Series: id, Dead: true})
+		}
+	}
+	two := write(t, doc)
+	slices.SortFunc(rows, func(a, b mapread.SeriesOrders) int { return a.Series - b.Series })
+	doc.Version, doc.TVDB = 3, slices.CompactFunc(rows, func(a, b mapread.SeriesOrders) bool { return a.Series == b.Series })
+	three := write(t, doc)
 	unknown := writeExport(t, []byte(`{"version":4}`))
 	noFloors(t)
 	for name, tc := range map[string]struct{ in, previous string }{"up": {three, two}, "back": {two, three}, "from one it cannot read": {three, unknown}} {
@@ -261,14 +278,14 @@ func TestVerifyChangesTheVersionOnlyWhenApproved(t *testing.T) {
 				t.Fatal(err)
 			}
 			sum := sha256.Sum256(b)
-			args := []string{"-in", tc.in, "-previous", tc.previous, "-accept-shrink"}
+			args := []string{"-in", tc.in, "-previous", tc.previous}
 			for _, wrong := range []string{"", strings.Repeat("a", 64), strings.ToUpper(hex.EncodeToString(sum[:]))} {
 				if _, err := verify(t, append(slices.Clone(args), "-approved-sha256", wrong)...); !errors.Is(err, errVersion) {
 					t.Errorf("verify approved with %q = %v, want errVersion", wrong, err)
 				}
 			}
 			v, err := verify(t, append(slices.Clone(args), "-approved-sha256", hex.EncodeToString(sum[:]))...)
-			if err != nil && !errors.Is(err, mapread.ErrShrunk) || err == nil && !v.VersionChanged {
+			if err != nil || !v.VersionChanged {
 				t.Errorf("verify approved = %+v, %v; want the change let through", v, err)
 			}
 		})

@@ -260,6 +260,10 @@ publish DRY_RUN=1 APPROVED_SHA256="$HASH" ANIMAP_EXPORT_TOKEN="$EXPORT_TOKEN" GH
 [ "$_rc" -eq 0 ] && logged "^go run ./cmd/animap verify .* -approved-sha256 $HASH\$" \
   && ok "APPROVED_SHA256 reaches verify" \
   || no "APPROVED_SHA256 reaches verify" "rc=$_rc err=$_err log=$_log"
+publish "${dry[@]}" ACCEPT_SHRINK=1 ACCEPT_STALE=1 REASON=held APPROVED_SHA256="$HASH"
+[ "$_rc" -eq 0 ] && logged "^go run ./cmd/animap verify .* -accept-shrink -accept-stale -approved-sha256 $HASH\$" \
+  && ok "APPROVED_SHA256 goes beside both overrides" \
+  || no "APPROVED_SHA256 beside both overrides" "rc=$_rc err=$_err log=$_log"
 for bad in x "${HASH}0" "${HASH%?}" "$(printf '%s' "$HASH" | tr a A)" "$HASH -accept-stale"; do
   options APPROVED_SHA256="$bad"
   [ "$_rc" -ne 0 ] && [ "$_err" = "publish: ERROR APPROVED_SHA256 is not a sha256 in lower-case hex" ] \

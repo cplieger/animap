@@ -165,10 +165,9 @@ case "$5" in */animap.json) ;; *) unexpected "$@" ;; esac
 case "$9" in */previous/animap.json) ;; *) unexpected "$@" ;; esac
 case "${11}" in */animap.json.sha256) ;; *) unexpected "$@" ;; esac
 [ "$7" = "$5.sha256" ] && [ "${11}" != "$7" ] || exit 97
-case "${*:12}" in
-  '' | -accept-shrink | -accept-stale | '-accept-shrink -accept-stale' | "-approved-sha256 $HASH") ;;
-  *) unexpected "$@" ;;
-esac
+rest=" ${*:12}"
+rest=${rest#" -accept-shrink"} rest=${rest#" -accept-stale"} rest=${rest#" -approved-sha256 $HASH"}
+[ -z "${rest# }" ] || unexpected "$@"
 if [ ! -f "$5" ] || [ ! -f "$7" ] || [ ! -f "$9" ] || [ ! -f "$9.sha256" ]; then
   echo "verify: open: no such file or directory" >&2
   exit 1
