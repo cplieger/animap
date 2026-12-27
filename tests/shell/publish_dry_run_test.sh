@@ -2,7 +2,7 @@
 # scripts/publish.sh's options and its dry run: DRY_RUN creates a release
 # only when it is 0, empty or unset; ACCEPT_STALE needs a reason; and a dry
 # run downloads the export, verifies it against its checksum file, picks the
-# tag and writes the notes, then stops before signing or releasing. PUBLISH_SH points the
+# tag and writes the notes, then stops before releasing. PUBLISH_SH points the
 # suite at another copy for a red-check.
 # SC2015: lib.sh verdict helpers return 0. SC2016: child scripts stay literal.
 # shellcheck disable=SC2015,SC2016

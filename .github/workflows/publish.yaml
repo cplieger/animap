@@ -38,7 +38,7 @@ on:
         type: string
         default: ""
       dry_run:
-        description: Verify and write the notes, but sign and release nothing
+        description: Verify and write the notes, but release nothing
         type: boolean
         default: false
 

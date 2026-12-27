@@ -19,7 +19,7 @@
 #   REASON  why, required with either, which the release notes carry
 #   APPROVED_SHA256  the sha256 of the one export allowed to be in another
 #     version of the format than the latest release
-#   DRY_RUN=1  stop before signing and releasing; unset or empty is 0, and
+#   DRY_RUN=1  stop before releasing; unset or empty is 0, and
 #     any value but 0 or 1 is read as 1
 #   GITHUB_SHA  the commit to tag; a dry run defaults to HEAD
 set -euo pipefail
