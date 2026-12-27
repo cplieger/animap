@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -28,7 +29,13 @@ var now = time.Date(2026, 10, 21, 12, 0, 0, 0, time.UTC)
 
 func fresh(t *testing.T) *mapread.Document {
 	t.Helper()
-	f, err := os.Open(miniFixture)
+	return freshOf(t, miniFixture)
+}
+
+// freshOf is the fixture at path, built a day before now.
+func freshOf(t *testing.T, path string) *mapread.Document {
+	t.Helper()
+	f, err := os.Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,6 +69,13 @@ func writeExport(t *testing.T, b []byte) string {
 		t.Fatal(err)
 	}
 	return path
+}
+
+func must(b []byte, err error) []byte {
+	if err != nil {
+		panic(err)
+	}
+	return b
 }
 
 // noFloors lets the mini fixture pass the guard with no comparable release.
@@ -217,7 +231,8 @@ func TestVerifyWithNoComparableRelease(t *testing.T) {
 		"other version": {writeExport(t, []byte(`{"version":4}`)), previousOther},
 	} {
 		t.Run(name, func(t *testing.T) {
-			args := []string{"-in", in, "-accept-shrink"}
+			sum := sha256.Sum256(must(os.ReadFile(in)))
+			args := []string{"-in", in, "-accept-shrink", "-approved-sha256", hex.EncodeToString(sum[:])}
 			if tc.previous != "" {
 				args = append(args, "-previous", tc.previous)
 			}
@@ -232,6 +247,37 @@ func TestVerifyWithNoComparableRelease(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A change of the format's version, up or back, passes only with the checksum of exactly that file.
+func TestVerifyChangesTheVersionOnlyWhenApproved(t *testing.T) {
+	two, three := write(t, fresh(t)), write(t, freshOf(t, "../../mapread/testdata/example-v3.json"))
+	unknown := writeExport(t, []byte(`{"version":4}`))
+	noFloors(t)
+	for name, tc := range map[string]struct{ in, previous string }{"up": {three, two}, "back": {two, three}, "from one it cannot read": {three, unknown}} {
+		t.Run(name, func(t *testing.T) {
+			b, err := os.ReadFile(tc.in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			sum := sha256.Sum256(b)
+			args := []string{"-in", tc.in, "-previous", tc.previous, "-accept-shrink"}
+			for _, wrong := range []string{"", strings.Repeat("a", 64), strings.ToUpper(hex.EncodeToString(sum[:]))} {
+				if _, err := verify(t, append(slices.Clone(args), "-approved-sha256", wrong)...); !errors.Is(err, errVersion) {
+					t.Errorf("verify approved with %q = %v, want errVersion", wrong, err)
+				}
+			}
+			v, err := verify(t, append(slices.Clone(args), "-approved-sha256", hex.EncodeToString(sum[:]))...)
+			if err != nil && !errors.Is(err, mapread.ErrShrunk) || err == nil && !v.VersionChanged {
+				t.Errorf("verify approved = %+v, %v; want the change let through", v, err)
+			}
+		})
+	}
+	t.Run("the same version needs none", func(t *testing.T) {
+		if v, err := verify(t, "-in", three, "-previous", three); err != nil || v.VersionChanged || v.Version != 3 {
+			t.Errorf("verify = %+v, %v; want version 3 unchanged", v, err)
+		}
+	})
 }
 
 func TestVerifyShrinkGuard(t *testing.T) {
