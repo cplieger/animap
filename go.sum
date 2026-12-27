@@ -8,8 +8,8 @@ github.com/cplieger/go/proxyrule v1.0.0-dev.2 h1:h/9S4zTd0X9ERPkByOPufWR06CjgQ3y
 github.com/cplieger/go/proxyrule v1.0.0-dev.2/go.mod h1:BHQ0j9MNaAhnItOkWP0OHQ32pzjoQA7IjQuArTXwUVE=
 github.com/cplieger/go/slogx v1.1.1 h1:UQEJmAeosNM90G9yLg4K6E9VpIXW6bGef9SHlCU5rEQ=
 github.com/cplieger/go/slogx v1.1.1/go.mod h1:r0VpGqAAjjlX2zGtTlXxeA5LAku/UX0sKonsSUmTlYs=
-github.com/cplieger/go/urlform v1.3.0-dev.4 h1:baifo7kR5VeL/4SD7VnE4uKOw6fsLFsUw1BdaXxo8kA=
-github.com/cplieger/go/urlform v1.3.0-dev.4/go.mod h1:YkfZlnh8zFjWs7RuwHuM9NGEDQPX0tZPx+TSou+LU/U=
+github.com/cplieger/go/urlform v1.3.0-dev.5 h1:p/jRBD/uXjLkyyNHWz6zH3JVp+pj/uqUd/EBdsTTp7E=
+github.com/cplieger/go/urlform v1.3.0-dev.5/go.mod h1:YkfZlnh8zFjWs7RuwHuM9NGEDQPX0tZPx+TSou+LU/U=
 github.com/dlclark/regexp2 v1.11.0 h1:G/nrcoOa7ZXlpoa/91N3X7mM3r8eIlMBBJZvsz/mxKI=
 github.com/dlclark/regexp2 v1.11.0/go.mod h1:DHkYz0B9wPfa6wondMfaivmHpzrQ3v9q8cnmRbL6yW8=
 github.com/santhosh-tekuri/jsonschema/v6 v6.0.3 h1:1EYB5IzjZawrrnELUi78f9fPu57HuXjmddZPjrls/28=

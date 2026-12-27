@@ -10,7 +10,7 @@ require (
 require (
 	github.com/cplieger/go/filesafe v1.3.0-dev.21 // indirect
 	github.com/cplieger/go/proxyrule v1.0.0-dev.2 // indirect
-	github.com/cplieger/go/urlform v1.3.0-dev.4 // indirect
+	github.com/cplieger/go/urlform v1.3.0-dev.5 // indirect
 	golang.org/x/net v0.65.0 // indirect
 	golang.org/x/text v0.45.0 // indirect
 )
