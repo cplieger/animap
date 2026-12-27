@@ -270,8 +270,11 @@ func TestVerifyChangesTheVersionOnlyWhenApproved(t *testing.T) {
 	doc.Version, doc.TVDB = 3, slices.CompactFunc(rows, func(a, b mapread.SeriesOrders) bool { return a.Series == b.Series })
 	three := write(t, doc)
 	unknown := writeExport(t, []byte(`{"version":4}`))
+	earlier := writeExport(t, must(os.ReadFile(earlierFixture)))
 	noFloors(t)
-	for name, tc := range map[string]struct{ in, previous string }{"up": {three, two}, "back": {two, three}, "from one it cannot read": {three, unknown}} {
+	for name, tc := range map[string]struct{ in, previous string }{
+		"up": {three, two}, "back": {two, three}, "from one it cannot read": {three, unknown}, "from the earlier shape": {three, earlier},
+	} {
 		t.Run(name, func(t *testing.T) {
 			b, err := os.ReadFile(tc.in)
 			if err != nil {
@@ -279,10 +282,8 @@ func TestVerifyChangesTheVersionOnlyWhenApproved(t *testing.T) {
 			}
 			sum := sha256.Sum256(b)
 			args := []string{"-in", tc.in, "-previous", tc.previous}
-			for _, wrong := range []string{"", strings.Repeat("a", 64), strings.ToUpper(hex.EncodeToString(sum[:]))} {
-				if _, err := verify(t, append(slices.Clone(args), "-approved-sha256", wrong)...); !errors.Is(err, errVersion) {
-					t.Errorf("verify approved with %q = %v, want errVersion", wrong, err)
-				}
+			if _, err := verify(t, args...); !errors.Is(err, errVersion) {
+				t.Errorf("verify not approved = %v, want errVersion", err)
 			}
 			v, err := verify(t, append(slices.Clone(args), "-approved-sha256", hex.EncodeToString(sum[:]))...)
 			if err != nil || !v.VersionChanged {
@@ -295,6 +296,13 @@ func TestVerifyChangesTheVersionOnlyWhenApproved(t *testing.T) {
 			t.Errorf("verify = %+v, %v; want version 3 unchanged", v, err)
 		}
 	})
+	for _, wrong := range []string{strings.Repeat("a", 64), "x"} {
+		for name, previous := range map[string]string{"another version": two, "the same version": three} {
+			if _, err := verify(t, "-in", three, "-previous", previous, "-approved-sha256", wrong); !errors.Is(err, errApproval) {
+				t.Errorf("verify after %s, approved with %q = %v, want errApproval", name, wrong, err)
+			}
+		}
+	}
 }
 
 func TestVerifyShrinkGuard(t *testing.T) {

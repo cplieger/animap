@@ -42,6 +42,8 @@ var (
 	// errVersion keeps every reader on the version it knows until a person
 	// has approved exactly this file.
 	errVersion = errors.New("the export is in another version of the format than the latest release: -approved-sha256 with its checksum lets it through")
+	// errApproval stops a run that would publish another file than the approved one.
+	errApproval = errors.New("the export is not the file -approved-sha256 names")
 	// errForeign keeps a member mapread would skip, such as a private one,
 	// out of a release.
 	errForeign = errors.New("the export is not the bytes mapread writes for it, so it may hold something the format does not define")
@@ -146,7 +148,7 @@ func runVerify(args []string, stdout io.Writer, log *slog.Logger, now time.Time)
 		v.Stale = stale
 	}
 	v.Version = doc.Version
-	if err := compare(*prevPath, *acceptShrink, *approved == hex.EncodeToString(sum[:]), &v); err != nil {
+	if err := compare(*prevPath, *acceptShrink, approval{*approved, hex.EncodeToString(sum[:])}, &v); err != nil {
 		return err
 	}
 	if *writeSidecar != "" {
@@ -164,12 +166,12 @@ func runVerify(args []string, stdout io.Writer, log *slog.Logger, now time.Time)
 // compare records in v the latest release at prevPath and checks v's
 // version, unless the export is approved, and its census against it, the
 // census against the floors when there is none to compare.
-func compare(prevPath string, acceptShrink, approved bool, v *verdict) error {
+func compare(prevPath string, acceptShrink bool, ok approval, v *verdict) error {
 	prev, err := readPrevious(prevPath, v)
 	if err != nil {
 		return fmt.Errorf("verify: the latest release: %w", err)
 	}
-	if verr := checkVersion(prev, approved, v); verr != nil {
+	if verr := checkVersion(prev, ok, v); verr != nil {
 		return verr
 	}
 	if prev != nil {
@@ -197,11 +199,17 @@ func compare(prevPath string, acceptShrink, approved bool, v *verdict) error {
 	return nil
 }
 
+// approval is the sha256 a person approved, "" for none, and the export's own.
+type approval struct{ given, export string }
+
 // checkVersion refuses an export in another version than prev, the latest
-// release, unless it is approved.
-func checkVersion(prev *mapread.Document, approved bool, v *verdict) error {
-	v.VersionChanged = v.Previous == previousOther || prev != nil && prev.Version != v.Version
-	if v.VersionChanged && !approved {
+// release, unless it is approved, and an approval of another file always.
+func checkVersion(prev *mapread.Document, ok approval, v *verdict) error {
+	if ok.given != "" && ok.given != ok.export {
+		return fmt.Errorf("verify: %w", errApproval)
+	}
+	v.VersionChanged = v.Previous == previousOther || v.Previous == previousEarlier && v.Version != 2 || prev != nil && prev.Version != v.Version
+	if v.VersionChanged && ok.given == "" {
 		return fmt.Errorf("verify: %w", errVersion)
 	}
 	return nil
