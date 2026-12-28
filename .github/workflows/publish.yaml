@@ -38,7 +38,7 @@ on:
         type: string
         default: ""
       dry_run:
-        description: Verify and write the notes, but sign and release nothing
+        description: Verify and write the notes, but release nothing
         type: boolean
         default: false
 
@@ -48,19 +48,14 @@ concurrency:
   group: publish
   cancel-in-progress: false
 
-env:
-  # renovate: datasource=github-releases depName=sigstore/cosign
-  COSIGN_VERSION: v3.1.7
-
 jobs:
   publish:
-    # A dispatch can name any branch or tag, and the job signs and releases with that ref's files.
+    # A dispatch can name any branch or tag, and the job releases with that ref's files.
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     permissions:
       contents: write # gh release create
-      id-token: write # keyless cosign signature
       actions: write # keepalive below
     steps:
       - name: Check the dispatch inputs
@@ -87,9 +82,6 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
-        with:
-          cosign-release: ${{ env.COSIGN_VERSION }}
       - name: Download the export
         env:
           ANIMAP_EXPORT_TOKEN: ${{ secrets.ANIMAP_EXPORT_TOKEN }}
@@ -106,7 +98,7 @@ jobs:
         run: bash scripts/publish.sh release "$RUNNER_TEMP/export"
 
   # Answers the reports of wrong matches the export has checked. A job of its
-  # own, so what may write issues neither signs nor releases.
+  # own, so what may write issues cannot release.
   reports:
     needs: publish
     if: inputs.dry_run != true

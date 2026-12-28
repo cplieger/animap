@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs the whole of scripts/publish.sh against stubs of everything that
-# reaches the network or the clock: gh, curl, go, cosign, date and sleep,
+# reaches the network or the clock: gh, curl, go, date and sleep,
 # and a sha256sum that refuses to run, since verify checks and writes the
 # checksum file ($SHA256SUM is the real one).
 # Each stub logs its argv to $STUB_LOG and refuses an argv the script does
@@ -124,13 +124,13 @@ case "$*" in
     [ "$token" = public ] && [ "$#" -eq 6 ] || exit 97
     printf '{}\n'
     ;;
-  "release create "*" animap.json animap.json.sha256 animap.json.sigstore.json --repo cplieger/animap --title "*" --latest --verify-tag --notes-file "*)
-    [ "$token" = public ] && [ "$#" -eq 14 ] && [ "${10}" = "$3" ] || exit 97
-    cmp -s animap.json "$STUB_DIR/export/animap.json" && [ -s animap.json.sigstore.json ] || exit 96
+  "release create "*" animap.json animap.json.sha256 --repo cplieger/animap --title "*" --latest --verify-tag --notes-file "*)
+    [ "$token" = public ] && [ "$#" -eq 13 ] && [ "$9" = "$3" ] || exit 97
+    cmp -s animap.json "$STUB_DIR/export/animap.json" || exit 96
     "$SHA256SUM" animap.json | cmp -s - animap.json.sha256 || exit 96
     printf '%s\n' "$3" >"$STUB_DIR/created"
     cp animap.json.sha256 "$STUB_DIR/sidecar.created"
-    cp "${14}" "$STUB_DIR/notes.created"
+    cp "${13}" "$STUB_DIR/notes.created"
     ;;
   *)
     echo "stub gh: unexpected argv: $*" >&2
@@ -187,12 +187,6 @@ EOF
 printf 'sha256sum %s\n' "$*" >>"$STUB_LOG"
 echo "stub sha256sum: publish.sh leaves the checksum file to verify" >&2
 exit 99
-EOF
-  token_check >"$STUB_DIR/bin/cosign"
-  cat >>"$STUB_DIR/bin/cosign" <<'EOF'
-printf 'cosign %s\n' "$*" >>"$STUB_LOG"
-[ "$*" = "sign-blob --yes animap.json --bundle animap.json.sigstore.json" ] || exit 99
-printf '{"bundle":true}\n' >animap.json.sigstore.json
 EOF
   token_check >"$STUB_DIR/bin/date"
   cat >>"$STUB_DIR/bin/date" <<'EOF'

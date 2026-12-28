@@ -2,7 +2,7 @@
 # scripts/publish.sh's options and its dry run: DRY_RUN creates a release
 # only when it is 0, empty or unset; ACCEPT_STALE needs a reason; and a dry
 # run downloads the export, verifies it against its checksum file, picks the
-# tag and writes the notes, then stops before signing or releasing. PUBLISH_SH points the
+# tag and writes the notes, then stops before releasing. PUBLISH_SH points the
 # suite at another copy for a red-check.
 # SC2015: lib.sh verdict helpers return 0. SC2016: child scripts stay literal.
 # shellcheck disable=SC2015,SC2016
@@ -118,8 +118,8 @@ got_log=$(sed -E 's#[^ ]*/tmp\.[A-Za-z0-9]+#@WORK@#g' "$STUB_LOG")
   && [[ "$_out" == *"content_hash: $HASH"*"revision: rev-1"*"titles_dump: 2026-10-19"*"AniList entries: 21000."*"TVDB episode ids: 142000."*"the notice"*"Verify the download:"* ]] \
   && [[ "$_out" != *"check overridden"* ]] \
   && cmp -s "$REPO_COPY/animap.json" "$STUB_DIR/export/animap.json" \
-  && [ ! -e "$STUB_DIR/created" ] && ! logged '^cosign ' && ! logged '/git/refs ' \
-  && ok "a dry run prints the tag and the notes, keeps ./animap.json, and signs, tags and releases nothing" \
+  && [ ! -e "$STUB_DIR/created" ] && ! logged '/git/refs ' \
+  && ok "a dry run prints the tag and the notes, keeps ./animap.json, and tags and releases nothing" \
   || no "dry run outcome" "rc=$_rc out=$_out log=$_log"
 
 publish "${dry[@]}" publish_export_token=inherited
@@ -133,7 +133,7 @@ BEFORE_PUBLISH=stale_export publish "${dry[@]}" ACCEPT_STALE=1 REASON=held
 [ "$_rc" -eq 0 ] && logged '^go run ./cmd/animap verify -in [^ ]+/release/animap.json -sidecar [^ ]+/release/animap.json.sha256 -previous [^ ]+/previous/animap.json -write-sidecar [^ ]+/animap.json.sha256 -accept-stale$' \
   && [[ "$_out" == *"publish: DRY RUN, would release v2026.10.21"* ]] \
   && grep -qx 'Published with a check overridden: held (titles_dump is 20.0 days old; generated_at is 9.0 days old)' "$WORK/out" \
-  && [ ! -e "$STUB_DIR/created" ] && ! logged '^cosign ' \
+  && [ ! -e "$STUB_DIR/created" ] \
   && ok "a dry run with ACCEPT_STALE passes -accept-stale and the notes give the reason and what was out of bound" \
   || no "dry run with ACCEPT_STALE" "rc=$_rc out=$_out log=$_log err=$_err"
 

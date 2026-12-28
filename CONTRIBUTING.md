@@ -29,7 +29,7 @@ Pull request CI never reads the published export. Before you merge a change to a
 DRY_RUN=1 ANIMAP_EXPORT_TOKEN=<token> sh scripts/publish.sh
 ```
 
-The token needs read access to the mapping database's releases. The dry run downloads the latest export, checks its checksum, verifies it against the latest release and prints the tag and notes it would publish, without signing or releasing. `EXPORT_TAG` reads another export release, `ACCEPT_STALE=1` accepts an export older than the bounds, and `ACCEPT_SHRINK=1` a count under 90% of the latest release. Both need a `REASON`. `APPROVED_SHA256` names the one export that may be in another version of the format than the latest release. A manual run of the publish workflow with `dry_run` does the same in CI.
+The token needs read access to the mapping database's releases. The dry run downloads the latest export, checks its checksum, verifies it against the latest release and prints the tag and notes it would publish, without releasing. `EXPORT_TAG` reads another export release, `ACCEPT_STALE=1` accepts an export older than the bounds, and `ACCEPT_SHRINK=1` a count under 90% of the latest release. Both need a `REASON`. `APPROVED_SHA256` names the one export that may be in another version of the format than the latest release. A manual run of the publish workflow with `dry_run` does the same in CI.
 
 Without it, a change that fails a check merges green. Every publish run after the merge then fails, and the previous release stays the latest.
 

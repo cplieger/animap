@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Publishes the latest mapping export as this repository's signed, dated
+# Publishes the latest mapping export as this repository's dated
 # release of animap.json. Written for bash and for dash, Ubuntu's sh (both
 # take set -o pipefail), so `sh scripts/publish.sh` runs it too.
 #
@@ -19,7 +19,7 @@
 #   REASON  why, required with either, which the release notes carry
 #   APPROVED_SHA256  the sha256 of the one export allowed to be in another
 #     version of the format than the latest release
-#   DRY_RUN=1  stop before signing and releasing; unset or empty is 0, and
+#   DRY_RUN=1  stop before releasing; unset or empty is 0, and
 #     any value but 0 or 1 is read as 1
 #   GITHUB_SHA  the commit to tag; a dry run defaults to HEAD
 set -euo pipefail
@@ -208,9 +208,6 @@ Verify the download:
 
 \`\`\`sh
 sha256sum -c animap.json.sha256
-cosign verify-blob animap.json --bundle animap.json.sigstore.json \\
-  --certificate-identity https://github.com/${REPO}/.github/workflows/publish.yaml@refs/heads/main \\
-  --certificate-oidc-issuer https://token.actions.githubusercontent.com
 \`\`\`
 EOF
 }
@@ -247,7 +244,7 @@ await_latest() {
 }
 
 release() {
-  # What verify reads is the copy that is signed and released.
+  # What verify reads is the copy that is released.
   mkdir "$WORK/release"
   cp "$1/animap.json" "$1/animap.json.sha256" "$WORK/release"
   fetch_previous "$WORK/previous"
@@ -290,7 +287,6 @@ release() {
 
   mv -f "$WORK/animap.json.sha256" "$WORK/release/animap.json.sha256"
   cd "$WORK/release"
-  cosign sign-blob --yes animap.json --bundle animap.json.sigstore.json
 
   # The tag is created first, at the commit this run verified with: a tag
   # made by gh release create lands on main's head at release time, and the
@@ -315,7 +311,7 @@ release() {
 
   # --latest is explicit: dated tags are not semver, so GitHub's automatic
   # choice of the latest release cannot be trusted.
-  gh release create "$TAG" animap.json animap.json.sha256 animap.json.sigstore.json \
+  gh release create "$TAG" animap.json animap.json.sha256 \
     --repo "$REPO" --title "$TAG" --latest --verify-tag --notes-file "$WORK/notes.md"
 
   await_latest "$TAG"
