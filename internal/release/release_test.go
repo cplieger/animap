@@ -37,6 +37,17 @@ func sample() *mapread.Document {
 	}
 }
 
+// Every count has a floor: a new one without would let an export lose it
+// whole when there is no release to compare with.
+func TestFloorsCoverEveryCount(t *testing.T) {
+	floors := reflect.ValueOf(Floors)
+	for f, v := range floors.Fields() {
+		if v.Int() < 1 {
+			t.Errorf("Floors.%s is %d, want a floor above 0", f.Name, v.Int())
+		}
+	}
+}
+
 func TestStale(t *testing.T) {
 	now := time.Date(2026, 10, 21, 23, 59, 0, 0, time.UTC)
 	for name, tc := range map[string]struct {
@@ -63,10 +74,18 @@ func TestStale(t *testing.T) {
 			}
 		})
 	}
-	doc := sample()
-	doc.Sources.AniDB.TitlesDump = "2026-10"
-	if _, err := Stale(doc, now); err == nil {
-		t.Errorf("Stale on a malformed dump date = nil error")
+	for name, tc := range map[string]struct{ built, dump string }{
+		"a malformed dump date": {"2026-10-20T08:30:00Z", "2026-10"},
+		"built a second ahead":  {"2026-10-21T23:59:01Z", "2026-10-20"},
+		"a dump two days ahead": {"2026-10-20T08:30:00Z", "2026-10-23"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			doc := sample()
+			doc.GeneratedAt, doc.Sources.AniDB.TitlesDump = tc.built, tc.dump
+			if got, err := Stale(doc, now); err == nil {
+				t.Errorf("Stale = %q, nil; want an error", got)
+			}
+		})
 	}
 }
 

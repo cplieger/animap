@@ -14,16 +14,17 @@ new_workdir >/dev/null
 ENTRYPOINT="${PUBLISH_SH:-$REPO_ROOT/scripts/publish.sh}"
 # shellcheck source-path=SCRIPTDIR
 . "$(dirname -- "$0")/publish_stubs.sh"
+load_function read_switch
 load_function read_options
-export -f read_options
+export -f read_switch read_options
 setup_publish
 
 # options <NAME=value|unset NAME>...: run the shipped read_options in a child
 # with publish.sh's options and print what it settled on.
 options() {
   _rc=0
-  _out=$(env -u DRY_RUN -u ACCEPT_STALE -u STALE_REASON "$@" bash -c \
-    'set -euo pipefail; read_options; printf "DRY_RUN=%s ACCEPT_STALE=%s STALE_REASON=%s\n" "$DRY_RUN" "$ACCEPT_STALE" "$STALE_REASON"' \
+  _out=$(env -u DRY_RUN -u ACCEPT_SHRINK -u ACCEPT_STALE -u REASON "$@" bash -c \
+    'set -euo pipefail; read_options; printf "DRY_RUN=%s ACCEPT_SHRINK=%s ACCEPT_STALE=%s REASON=%s\n" "$DRY_RUN" "$ACCEPT_SHRINK" "$ACCEPT_STALE" "$REASON"' \
     2>"$WORK/err") || _rc=$?
   _err=$(cat "$WORK/err")
 }
@@ -50,12 +51,12 @@ ok "precondition: a wrapped command refuses to run with the export token in its 
 # --- 1. DRY_RUN ------------------------------------------------------------------
 for live in unset 0 ''; do
   if [ "$live" = unset ]; then options; else options DRY_RUN="$live"; fi
-  [ "$_rc" -eq 0 ] && [ "$_out" = "DRY_RUN=0 ACCEPT_STALE=0 STALE_REASON=" ] && [ -z "$_err" ] \
+  [ "$_rc" -eq 0 ] && [ "$_out" = "DRY_RUN=0 ACCEPT_SHRINK=0 ACCEPT_STALE=0 REASON=" ] && [ -z "$_err" ] \
     && ok "DRY_RUN '$live' is a release run" \
     || no "DRY_RUN '$live'" "rc=$_rc out=$_out err=$_err"
 done
 options DRY_RUN=1
-[ "$_rc" -eq 0 ] && [ "$_out" = "DRY_RUN=1 ACCEPT_STALE=0 STALE_REASON=" ] && [ -z "$_err" ] \
+[ "$_rc" -eq 0 ] && [ "$_out" = "DRY_RUN=1 ACCEPT_SHRINK=0 ACCEPT_STALE=0 REASON=" ] && [ -z "$_err" ] \
   && ok "DRY_RUN=1 is a dry run" \
   || no "DRY_RUN=1" "rc=$_rc out=$_out err=$_err"
 for bad in true yes 2 01 ' 0' '1 '; do
@@ -66,31 +67,33 @@ for bad in true yes 2 01 ' 0' '1 '; do
     || no "DRY_RUN='$bad'" "rc=$_rc out=$_out err=$_err"
 done
 
-# --- 2. ACCEPT_STALE and STALE_REASON ------------------------------------------
-for off in '' 0 false; do
-  options ACCEPT_STALE="$off" STALE_REASON=ignored
-  [ "$_rc" -eq 0 ] && [[ "$_out" == *" ACCEPT_STALE=0 "* ]] \
-    && ok "ACCEPT_STALE '$off' keeps the freshness checks" \
-    || no "ACCEPT_STALE '$off'" "rc=$_rc out=$_out err=$_err"
-done
-for on in 1 true; do
-  options ACCEPT_STALE="$on" STALE_REASON="$(printf 'rolled back\n to v2026.10.19.2223 ')"
-  [ "$_rc" -eq 0 ] && [ "$_out" = "DRY_RUN=0 ACCEPT_STALE=1 STALE_REASON=rolled back to v2026.10.19.2223" ] \
-    && ok "ACCEPT_STALE=$on overrides the freshness checks, with the reason on one line" \
-    || no "ACCEPT_STALE=$on" "rc=$_rc out=$_out err=$_err"
-done
-for reason in unset '' '  ' "$(printf '\n\t')"; do
-  if [ "$reason" = unset ]; then options ACCEPT_STALE=1; else options ACCEPT_STALE=1 STALE_REASON="$reason"; fi
-  [ "$_rc" -eq 1 ] && [ -z "$_out" ] \
-    && [ "$_err" = "publish: ERROR ACCEPT_STALE needs STALE_REASON, the reason the release notes give" ] \
-    && ok "ACCEPT_STALE=1 with the reason '$reason' stops the run" \
-    || no "ACCEPT_STALE=1 with the reason '$reason'" "rc=$_rc out=$_out err=$_err"
-done
-for bad in yes 2 TRUE ' 1'; do
-  options ACCEPT_STALE="$bad" STALE_REASON=x
-  [ "$_rc" -eq 1 ] && [ "$_err" = "publish: ERROR ACCEPT_STALE is neither 1, true, 0, false nor empty" ] \
-    && ok "ACCEPT_STALE='$bad' stops the run" \
-    || no "ACCEPT_STALE='$bad'" "rc=$_rc out=$_out err=$_err"
+# --- 2. the overrides and REASON ------------------------------------------------
+for name in ACCEPT_SHRINK ACCEPT_STALE; do
+  for off in '' 0 false; do
+    options "$name=$off" REASON=ignored
+    [ "$_rc" -eq 0 ] && [[ "$_out" == *" $name=0 "* ]] \
+      && ok "$name '$off' keeps the check" \
+      || no "$name '$off'" "rc=$_rc out=$_out err=$_err"
+  done
+  for on in 1 true; do
+    options "$name=$on" REASON="$(printf 'rolled back\n to v2026.10.19.2223 ')"
+    [ "$_rc" -eq 0 ] && [[ "$_out" == *" $name=1 "*"REASON=rolled back to v2026.10.19.2223" ]] && [[ "$_out" == *"=0 "*"=0 "* ]] \
+      && ok "$name=$on overrides its check alone, with the reason on one line" \
+      || no "$name=$on" "rc=$_rc out=$_out err=$_err"
+  done
+  for reason in unset '' '  ' "$(printf '\n\t')"; do
+    if [ "$reason" = unset ]; then options "$name=1"; else options "$name=1" REASON="$reason"; fi
+    [ "$_rc" -eq 1 ] && [ -z "$_out" ] \
+      && [ "$_err" = "publish: ERROR ACCEPT_SHRINK and ACCEPT_STALE need REASON, the reason the release notes give" ] \
+      && ok "$name=1 with the reason '$reason' stops the run" \
+      || no "$name=1 with the reason '$reason'" "rc=$_rc out=$_out err=$_err"
+  done
+  for bad in yes 2 TRUE ' 1'; do
+    options "$name=$bad" REASON=x
+    [ "$_rc" -eq 1 ] && [ "$_err" = "publish: ERROR $name is neither 1, true, 0, false nor empty" ] \
+      && ok "$name='$bad' stops the run" \
+      || no "$name='$bad'" "rc=$_rc out=$_out err=$_err"
+  done
 done
 
 # --- 3. a dry run without ACCEPT_STALE ------------------------------------------
@@ -98,8 +101,9 @@ dry=(DRY_RUN=1 ANIMAP_EXPORT_TOKEN="$EXPORT_TOKEN" GH_TOKEN="$PUBLIC_TOKEN" GITH
 publish "${dry[@]}"
 want_log="gh api repos/cplieger/animap-source/releases/latest --jq .tag_name [export]
 gh release download export-2026-10-20 --repo cplieger/animap-source --pattern animap.json --pattern animap.json.sha256 --dir @WORK@/export --clobber [export]
-curl --proto =https --tlsv1.2 --connect-timeout 20 --max-time 120 --retry 3 -sSL -o @WORK@/previous.json -w %{http_code} https://github.com/cplieger/animap/releases/latest/download/animap.json
-go run ./cmd/animap verify -in @WORK@/export/animap.json -sidecar @WORK@/export/animap.json.sha256 -previous @WORK@/previous.json -write-sidecar @WORK@/animap.json.sha256
+gh api repos/cplieger/animap/releases/latest --jq .tag_name [public]
+gh release download v2026.10.20 --repo cplieger/animap --pattern animap.json --pattern animap.json.sha256 --dir @WORK@/previous [public]
+go run ./cmd/animap verify -in @WORK@/release/animap.json -sidecar @WORK@/release/animap.json.sha256 -previous @WORK@/previous/animap.json -write-sidecar @WORK@/animap.json.sha256
 gh api repos/cplieger/animap/git/ref/tags/v2026.10.21 --jq .object.sha [public]"
 # mktemp -d names its directory tmp.XXXXXXXXXX under $TMPDIR, else /tmp.
 got_log=$(sed -E 's#[^ ]*/tmp\.[A-Za-z0-9]+#@WORK@#g' "$STUB_LOG")
@@ -110,8 +114,8 @@ got_log=$(sed -E 's#[^ ]*/tmp\.[A-Za-z0-9]+#@WORK@#g' "$STUB_LOG")
   && ok "no command the dry run spawns but gh, under GH_TOKEN, sees the export token, dirname included" \
   || no "export token leaked" "rc=$_rc leaked=$(cat "$STUB_DIR/leaked" 2>/dev/null) err=$_err"
 [[ "$_out" == *"publish: DRY RUN, would release v2026.10.21 at $SHA; artifact at ./animap.json; the notes:"* ]] \
-  && [[ "$_out" == *"content_hash: $HASH"*"revision: rev-1"*"titles_dump: 2026-10-19"*"AniList entries: 21000."*"the notice"*"Verify the download:"* ]] \
-  && [[ "$_out" != *"freshness checks overridden"* ]] \
+  && [[ "$_out" == *"content_hash: $HASH"*"revision: rev-1"*"titles_dump: 2026-10-19"*"AniList entries: 21000."*"TVDB episode ids: 142000."*"the notice"*"Verify the download:"* ]] \
+  && [[ "$_out" != *"check overridden"* ]] \
   && cmp -s "$REPO_COPY/animap.json" "$STUB_DIR/export/animap.json" \
   && [ ! -e "$STUB_DIR/created" ] && ! logged '^cosign ' && ! logged '/git/refs ' \
   && ok "a dry run prints the tag and the notes, keeps ./animap.json, and signs, tags and releases nothing" \
@@ -124,22 +128,22 @@ publish "${dry[@]}" publish_export_token=inherited
 
 # --- 4. a dry run with ACCEPT_STALE ---------------------------------------------
 stale_export() { verdict earlier-shape true '["titles_dump is 20.0 days old","generated_at is 9.0 days old"]'; }
-BEFORE_PUBLISH=stale_export publish "${dry[@]}" ACCEPT_STALE=1 STALE_REASON=held
-[ "$_rc" -eq 0 ] && logged '^go run ./cmd/animap verify -in [^ ]+/export/animap.json -sidecar [^ ]+/export/animap.json.sha256 -previous [^ ]+/previous.json -write-sidecar [^ ]+/animap.json.sha256 -accept-stale$' \
+BEFORE_PUBLISH=stale_export publish "${dry[@]}" ACCEPT_STALE=1 REASON=held
+[ "$_rc" -eq 0 ] && logged '^go run ./cmd/animap verify -in [^ ]+/release/animap.json -sidecar [^ ]+/release/animap.json.sha256 -previous [^ ]+/previous/animap.json -write-sidecar [^ ]+/animap.json.sha256 -accept-stale$' \
   && [[ "$_out" == *"publish: DRY RUN, would release v2026.10.21"* ]] \
-  && grep -qx 'Published with the freshness checks overridden: held (titles_dump is 20.0 days old; generated_at is 9.0 days old)' "$WORK/out" \
+  && grep -qx 'Published with a check overridden: held (titles_dump is 20.0 days old; generated_at is 9.0 days old)' "$WORK/out" \
   && [ ! -e "$STUB_DIR/created" ] && ! logged '^cosign ' \
   && ok "a dry run with ACCEPT_STALE passes -accept-stale and the notes give the reason and what was out of bound" \
   || no "dry run with ACCEPT_STALE" "rc=$_rc out=$_out log=$_log err=$_err"
 
-publish "${dry[@]}" ACCEPT_STALE=1 STALE_REASON=held
+publish "${dry[@]}" ACCEPT_STALE=1 REASON=held
 [ "$_rc" -eq 0 ] && logged ' -accept-stale$' && [[ "$_out" == *"publish: DRY RUN"* ]] \
   && [[ "$_out" != *"overridden"* ]] \
   && ok "ACCEPT_STALE on a fresh export overrides nothing, and the notes say nothing of it" \
   || no "ACCEPT_STALE on a fresh export" "rc=$_rc out=$_out err=$_err"
 
-publish "${dry[@]}" ACCEPT_STALE=1 STALE_REASON=
-[ "$_rc" -eq 1 ] && [ -z "$_log" ] && [[ "$_err" == *"publish: ERROR ACCEPT_STALE needs STALE_REASON"* ]] \
+publish "${dry[@]}" ACCEPT_STALE=1 REASON=
+[ "$_rc" -eq 1 ] && [ -z "$_log" ] && [[ "$_err" == *"publish: ERROR ACCEPT_SHRINK and ACCEPT_STALE need REASON"* ]] \
   && ok "ACCEPT_STALE with an empty reason stops before any download" \
   || no "ACCEPT_STALE with an empty reason" "rc=$_rc log=$_log err=$_err"
 
@@ -148,10 +152,18 @@ STUB_GO_FAILS="verify: the export is stale" publish "${dry[@]}"
   && ok "a verify that refuses the export stops the run before the tag lookup" \
   || no "verify refuses" "rc=$_rc log=$_log err=$_err"
 
-publish "${dry[@]}" ACCEPT_SHRINK=true ACCEPT_STALE=true STALE_REASON=x
+publish "${dry[@]}" ACCEPT_SHRINK=true ACCEPT_STALE=true REASON=x
 [ "$_rc" -eq 0 ] && logged '^go run ./cmd/animap verify -in [^ ]+ -sidecar [^ ]+ -previous [^ ]+ -write-sidecar [^ ]+ -accept-shrink -accept-stale$' \
   && ok "ACCEPT_SHRINK=true passes -accept-shrink" \
   || no "ACCEPT_SHRINK" "rc=$_rc log=$_log err=$_err"
+
+shrunk_export() {
+  verdict comparable true '["generated_at is 9.0 days old"]' '{"entries":42000,"entries_with_parts":13000,"rows_on_tvdb":7001,"episodes_on_tvdb":1,"episodes_with_movies":2900,"anidb_episode_ids":290000,"tvdb_episode_ids":300000}'
+}
+BEFORE_PUBLISH=shrunk_export publish "${dry[@]}" ACCEPT_SHRINK=1 ACCEPT_STALE=1 REASON="a duplicate source left"
+[ "$_rc" -eq 0 ] && logged ' -accept-shrink -accept-stale$' && grep -qx 'Published with a check overridden: a duplicate source left (entries fell from 42000 to 21000; rows_on_tvdb fell from 7001 to 7000; tvdb_episode_ids fell from 300000 to 142000; generated_at is 9.0 days old)' "$WORK/out" \
+  && ok "the notes of a release that shrank give the reason and every count that fell" \
+  || no "ACCEPT_SHRINK notes" "rc=$_rc out=$_out err=$_err"
 
 # --- 5. which export --------------------------------------------------------------
 publish "${dry[@]}" EXPORT_TAG=export-2026-10-13.2
@@ -207,10 +219,7 @@ BEFORE_PUBLISH=unchanged publish "${dry[@]}"
   && ok "an export equal to the latest release publishes nothing and looks up no tag" \
   || no "unchanged" "rc=$_rc out=$_out log=$_log"
 
-previous_release() {
-  printf '{"version":2}\n' >"$STUB_DIR/previous.json"
-  verdict comparable true
-}
+previous_release() { verdict comparable true; }
 BEFORE_PUBLISH=previous_release publish "${dry[@]}"
 [ "$_rc" -eq 0 ] && [[ "$_out" != *"new shape"* ]] && [[ "$_out" == *"publish: DRY RUN"* ]] \
   && ok "a release after a comparable one does not announce the shape change" \
@@ -220,9 +229,23 @@ publish "${dry[@]}"
   && ok "the first release after an earlier-shape one announces the shape change once" \
   || no "earlier-shape previous" "out=$_out"
 
+for gone in animap.json animap.json.sha256; do
+  lost() { rm "$STUB_DIR/previous/$gone"; }
+  BEFORE_PUBLISH=lost publish "${dry[@]}"
+  [ "$_rc" -eq 1 ] && [[ "$_err" == *"verify: open: no such file or directory"* ]] && ! logged '/git/ref/tags/' \
+    && ok "a latest release without its $gone stops the run in verify" \
+    || no "a latest release without $gone" "rc=$_rc log=$_log err=$_err"
+done
+
+no_release() { rm "$STUB_DIR/latest-release"; }
+BEFORE_PUBLISH=no_release publish "${dry[@]}"
+[ "$_rc" -eq 1 ] && ! logged '^go ' && ! logged 'release download [^ ]* --repo cplieger/animap ' \
+  && ok "a latest release that cannot be read stops the run before verify" \
+  || no "no latest release" "rc=$_rc log=$_log err=$_err"
+
 # --- 7. the shell the local command line uses -----------------------------------
 if command -v dash >/dev/null 2>&1; then
-  PUBLISH_SHELL=dash BEFORE_PUBLISH=stale_export publish "${dry[@]}" ACCEPT_STALE=1 STALE_REASON=held
+  PUBLISH_SHELL=dash BEFORE_PUBLISH=stale_export publish "${dry[@]}" ACCEPT_STALE=1 REASON=held
   [ "$_rc" -eq 0 ] && [[ "$_out" == *"publish: DRY RUN, would release v2026.10.21"*"overridden: held (titles_dump"* ]] \
     && [ ! -e "$STUB_DIR/leaked" ] \
     && ok "under dash, as sh runs it, the dry run behaves the same and no command but gh sees the export token" \
