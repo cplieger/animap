@@ -15,7 +15,7 @@ import (
 // of the census of the 2026-10-20 export.
 var Floors = mapread.Census{
 	Entries: 10000, EntriesWithParts: 6500, RowsOnTVDB: 3500,
-	EpisodesOnTVDB: 70000, EpisodesWithMovies: 1400, AniDBEpisodeIDs: 145000,
+	EpisodesOnTVDB: 70000, EpisodesWithMovies: 1400, AniDBEpisodeIDs: 145000, TVDBEpisodeIDs: 70000,
 }
 
 const (
@@ -31,8 +31,9 @@ const (
 
 // Stale lists why doc is too old to publish at now, nil when it is fresh:
 // generated_at more than maxExportAge before now, titles_dump more than
-// maxDumpAge before now's UTC date. doc must be one mapread decoded; an
-// error is a date it does not hold.
+// maxDumpAge before now's UTC date. doc must be one mapread decoded. An
+// error is a date it does not hold or one in the future, which would keep
+// an old export fresh; a dump may be dated a day ahead.
 func Stale(doc *mapread.Document, now time.Time) ([]string, error) {
 	built, err := instant(doc.GeneratedAt)
 	if err != nil {
@@ -42,12 +43,19 @@ func Stale(doc *mapread.Document, now time.Time) ([]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("release: sources.anidb.titles_dump: %w", err)
 	}
+	y, m, d := now.UTC().Date()
+	today := time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
+	switch {
+	case built.After(now):
+		return nil, fmt.Errorf("release: generated_at %s is in the future", doc.GeneratedAt)
+	case dump.After(today.AddDate(0, 0, 1)):
+		return nil, fmt.Errorf("release: sources.anidb.titles_dump %s is in the future", doc.Sources.AniDB.TitlesDump)
+	}
 	var out []string
 	if age := now.Sub(built); age > maxExportAge {
 		out = append(out, fmt.Sprintf("generated_at %s is %s old, over %s", doc.GeneratedAt, days(age), days(maxExportAge)))
 	}
-	y, m, d := now.UTC().Date()
-	if age := time.Date(y, m, d, 0, 0, 0, 0, time.UTC).Sub(dump); age > maxDumpAge {
+	if age := today.Sub(dump); age > maxDumpAge {
 		out = append(out, fmt.Sprintf("sources.anidb.titles_dump %s is %s old, over %s", doc.Sources.AniDB.TitlesDump, days(age), days(maxDumpAge)))
 	}
 	return out, nil

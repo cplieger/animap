@@ -14,11 +14,13 @@ type Census struct {
 	EpisodesOnTVDB     int `json:"episodes_on_tvdb"`
 	EpisodesWithMovies int `json:"episodes_with_movies"`
 	AniDBEpisodeIDs    int `json:"anidb_episode_ids"`
+	TVDBEpisodeIDs     int `json:"tvdb_episode_ids"`
 }
 
 // CensusOf counts doc, which must be one Decode returned: its entries and
 // those with parts, the anime rows on any TVDB series, the AniDB episodes
-// that land on TVDB or state a TMDB movie, and the AniDB episode ids listed.
+// that land on TVDB or state a TMDB movie, the AniDB episode ids listed, and
+// the TVDB episode ids the targets give.
 func CensusOf(doc *Document) Census {
 	c := Census{Entries: len(doc.Entries)}
 	for i := range doc.Entries {
@@ -27,25 +29,31 @@ func CensusOf(doc *Document) Census {
 		}
 	}
 	for i := range doc.Anime {
-		a := &doc.Anime[i]
-		onTVDB := a.TVDBID > 0
-		for j := range a.Episodes {
-			r := &a.Episodes[j]
-			n := r.End - r.Start + 1
-			if r.TVDB != nil && len(*r.TVDB) > 0 {
-				c.EpisodesOnTVDB += n
-				onTVDB = true
-			}
-			if len(r.TMDBMovies) > 0 {
-				c.EpisodesWithMovies += n
-			}
-			c.AniDBEpisodeIDs += len(r.AniDBEpisodeIDs)
-		}
-		if onTVDB {
-			c.RowsOnTVDB++
-		}
+		c.addAnime(&doc.Anime[i])
 	}
 	return c
+}
+
+func (c *Census) addAnime(a *Anime) {
+	onTVDB := a.TVDBID > 0
+	for j := range a.Episodes {
+		r := &a.Episodes[j]
+		n := r.End - r.Start + 1
+		if len(r.targets()) > 0 {
+			c.EpisodesOnTVDB += n
+			onTVDB = true
+		}
+		if len(r.TMDBMovies) > 0 {
+			c.EpisodesWithMovies += n
+		}
+		c.AniDBEpisodeIDs += len(r.AniDBEpisodeIDs)
+	}
+	for range tvdbEpisodeIDs(a) {
+		c.TVDBEpisodeIDs++
+	}
+	if onTVDB {
+		c.RowsOnTVDB++
+	}
 }
 
 // KeepPercent is the percentage of each previous count that CheckShrink
@@ -92,6 +100,7 @@ var populations = []struct {
 	{func(c *Census) int { return c.EpisodesOnTVDB }, "episodes_on_tvdb"},
 	{func(c *Census) int { return c.EpisodesWithMovies }, "episodes_with_movies"},
 	{func(c *Census) int { return c.AniDBEpisodeIDs }, "anidb_episode_ids"},
+	{func(c *Census) int { return c.TVDBEpisodeIDs }, "tvdb_episode_ids"},
 }
 
 // CheckShrink judges c against prev, the census of the release c

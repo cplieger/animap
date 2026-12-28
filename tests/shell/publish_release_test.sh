@@ -94,8 +94,8 @@ created=$(cat "$STUB_DIR/created" 2>/dev/null)
   || no "second release" "rc=$_rc created=$created err=$_err log=$_log"
 
 stale_export() { verdict earlier-shape true '["titles_dump is 20.0 days old"]'; }
-BEFORE_PUBLISH=stale_export release_step ACCEPT_STALE=1 STALE_REASON="the export is held"
-[ "$_rc" -eq 0 ] && grep -qx 'Published with the freshness checks overridden: the export is held (titles_dump is 20.0 days old)' "$STUB_DIR/notes.created" \
+BEFORE_PUBLISH=stale_export release_step ACCEPT_STALE=1 REASON="the export is held"
+[ "$_rc" -eq 0 ] && grep -qx 'Published with a check overridden: the export is held (titles_dump is 20.0 days old)' "$STUB_DIR/notes.created" \
   && ok "a release with ACCEPT_STALE says so in one line of its notes, with the reason" \
   || no "stale release notes" "rc=$_rc err=$_err"
 

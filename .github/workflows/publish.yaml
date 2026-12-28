@@ -17,7 +17,7 @@ on:
   workflow_dispatch:
     inputs:
       accept_shrink:
-        description: Publish even when a population fell below 90% of the latest release, unless it fell to 0
+        description: Publish even when a population fell below 90% of the latest release, unless it fell to 0 (needs a reason)
         type: boolean
         default: false
       accept_stale:
@@ -25,7 +25,7 @@ on:
         type: boolean
         default: false
       reason:
-        description: Why the freshness bounds are overridden, written to the release notes
+        description: Why a check is overridden, written to the release notes
         type: string
         default: ""
       export_tag:
@@ -60,12 +60,11 @@ jobs:
     steps:
       - name: Check the dispatch inputs
         env:
-          ACCEPT_STALE: ${{ inputs.accept_stale == true }}
-          STALE_REASON: ${{ inputs.reason }}
+          OVERRIDE: ${{ inputs.accept_shrink == true || inputs.accept_stale == true }}
+          REASON: ${{ inputs.reason }}
         run: |
-          printf 'accept_stale: %s\nreason: %s\n' "$ACCEPT_STALE" "$STALE_REASON"
-          if [ "$ACCEPT_STALE" = true ] && [ -z "$(printf '%s' "$STALE_REASON" | tr -d '[:space:]')" ]; then
-            echo "::error::accept_stale needs a reason"
+          if [ "$OVERRIDE" = true ] && [ -z "$(printf '%s' "$REASON" | tr -d '[:space:]')" ]; then
+            echo "::error::accept_shrink and accept_stale need a reason"
             exit 1
           fi
       # GitHub disables a public repository's scheduled workflows after 60 days
@@ -96,6 +95,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           ACCEPT_SHRINK: ${{ inputs.accept_shrink == true }}
           ACCEPT_STALE: ${{ inputs.accept_stale == true }}
-          STALE_REASON: ${{ inputs.reason }}
+          REASON: ${{ inputs.reason }}
           DRY_RUN: ${{ inputs.dry_run == true && '1' || '0' }}
         run: bash scripts/publish.sh release "$RUNNER_TEMP/export"

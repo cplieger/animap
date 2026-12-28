@@ -25,9 +25,10 @@ const usage = `usage: animap verify -in file -sidecar file [-previous file] [-wr
                       [-accept-shrink] [-accept-stale]
 
 commands:
-  verify  check a mapping export against its sidecar, decode it, check its
-          census against the latest release and its freshness, write the
-          release's sidecar, and print what the release notes carry
+  verify  check a mapping export against its sidecar, decode it, check that
+          it holds nothing else, check its census against the latest release
+          and its freshness, write the release's sidecar, and print what the
+          release notes carry
 `
 
 // maxSidecarBytes bounds the sidecar read; a sidecar is one 78-byte line.
@@ -37,6 +38,9 @@ var (
 	// errUsage marks a bad invocation (exit 2) rather than a failed run (exit 1).
 	errUsage = errors.New("usage")
 	errStale = errors.New("verify: the export is stale")
+	// errForeign keeps a member mapread would skip, such as a private one,
+	// out of a release.
+	errForeign = errors.New("the export is not the bytes mapread writes for it, so it may hold something the format does not define")
 )
 
 // What -previous held, as verdict.Previous names it.
@@ -88,6 +92,8 @@ type verdict struct {
 	Stale          []string        `json:"stale,omitempty"`
 	Census         mapread.Census  `json:"census"`
 	Changed        bool            `json:"changed"`
+	// Shrunk: only -accept-shrink let the census pass.
+	Shrunk bool `json:"shrunk,omitempty"`
 }
 
 func runVerify(args []string, stdout io.Writer, log *slog.Logger, now time.Time) error {
@@ -96,7 +102,7 @@ func runVerify(args []string, stdout io.Writer, log *slog.Logger, now time.Time)
 	in := fs.String("in", "", "the export's animap.json")
 	sidecar := fs.String("sidecar", "", "the export's animap.json.sha256")
 	writeSidecar := fs.String("write-sidecar", "", "write the release's animap.json.sha256 here once the export passes")
-	prevPath := fs.String("previous", "", "the latest release's animap.json (a missing file: no release)")
+	prevPath := fs.String("previous", "", "the latest release's animap.json, its animap.json.sha256 beside it (none: hold the census to the floors)")
 	acceptShrink := fs.Bool("accept-shrink", false, "accept a population under "+strconv.Itoa(mapread.KeepPercent)+" % of the latest release, never one at 0")
 	acceptStale := fs.Bool("accept-stale", false, "accept an export older than the freshness bounds")
 	if err := fs.Parse(args); err != nil {
@@ -151,7 +157,7 @@ func runVerify(args []string, stdout io.Writer, log *slog.Logger, now time.Time)
 func compare(prevPath string, acceptShrink bool, v *verdict) error {
 	prev, err := readPrevious(prevPath, v)
 	if err != nil {
-		return fmt.Errorf("verify: %s: %w", prevPath, err)
+		return fmt.Errorf("verify: the latest release: %w", err)
 	}
 	if prev != nil {
 		pp := mapread.CensusOf(prev)
@@ -162,9 +168,15 @@ func compare(prevPath string, acceptShrink bool, v *verdict) error {
 	}
 	v.Changed = v.ContentHash != v.PreviousHash
 	if v.PreviousCensus != nil {
-		err = v.Census.CheckShrink(*v.PreviousCensus, acceptShrink)
+		v.Shrunk = acceptShrink && v.Census.CheckShrink(*v.PreviousCensus, false) != nil
+		if err = v.Census.CheckShrink(*v.PreviousCensus, acceptShrink); err != nil {
+			// err names the first count alone, and counts fall together.
+			err = fmt.Errorf("%w; from %+v to %+v", err, *v.PreviousCensus, v.Census)
+		}
 	} else {
-		err = v.Census.CheckFloors(release.Floors)
+		if err = v.Census.CheckFloors(release.Floors); err != nil {
+			err = fmt.Errorf("%w; the export holds %+v", err, v.Census)
+		}
 	}
 	if err != nil {
 		return fmt.Errorf("verify: %w", err)
@@ -172,35 +184,62 @@ func compare(prevPath string, acceptShrink bool, v *verdict) error {
 	return nil
 }
 
-// readExport reads the export once, refusing it over the default document
-// cap before hashing, checks it against its sidecar, then decodes the same
-// bytes.
+// readExport reads the export with readChecked and refuses it unless its
+// bytes are the ones mapread writes for the document it read.
 func readExport(in, sidecar string) (*mapread.Document, [32]byte, error) {
+	doc, b, err := readChecked(in, sidecar)
+	if err != nil {
+		return nil, [32]byte{}, fmt.Errorf("verify: %w", err)
+	}
+	canonical, err := mapread.Encode(doc)
+	if err != nil {
+		return nil, [32]byte{}, fmt.Errorf("verify: %s: %w", in, err)
+	}
+	if !bytes.Equal(canonical, b) {
+		return nil, [32]byte{}, fmt.Errorf("verify: %s: %w: they differ from byte %d", in, errForeign, differ(canonical, b))
+	}
+	return doc, sha256.Sum256(b), nil
+}
+
+// differ is the index of the first byte in which a and b differ.
+func differ(a, b []byte) int {
+	n := min(len(a), len(b))
+	for i := range n {
+		if a[i] != b[i] {
+			return i
+		}
+	}
+	return n
+}
+
+// readChecked reads the file at in once, refusing it over the default
+// document cap before hashing, checks it against its sidecar, then decodes
+// the same bytes, which it returns.
+func readChecked(in, sidecar string) (*mapread.Document, []byte, error) {
 	lim := mapread.DefaultLimits()
 	b, err := readAtMost(in, lim.MaxDocumentBytes)
 	switch {
 	case err != nil:
-		return nil, [32]byte{}, fmt.Errorf("verify: %w", err)
+		return nil, nil, err
 	case int64(len(b)) > lim.MaxDocumentBytes:
-		return nil, [32]byte{}, fmt.Errorf("verify: %s: %w: over %d bytes", in, mapread.ErrTooLarge, lim.MaxDocumentBytes)
+		return nil, nil, fmt.Errorf("%s: %w: over %d bytes", in, mapread.ErrTooLarge, lim.MaxDocumentBytes)
 	}
 	side, err := readAtMost(sidecar, maxSidecarBytes)
 	if err != nil {
-		return nil, [32]byte{}, fmt.Errorf("verify: %w", err)
+		return nil, nil, err
 	}
 	want, err := mapread.ParseSidecar(side)
 	if err != nil {
-		return nil, [32]byte{}, fmt.Errorf("verify: %s: %w", sidecar, err)
+		return nil, nil, fmt.Errorf("%s: %w", sidecar, err)
 	}
-	sum := sha256.Sum256(b)
-	if sum != want {
-		return nil, [32]byte{}, fmt.Errorf("verify: %s: %w: the export does not match its sidecar", sidecar, mapread.ErrChecksum)
+	if sha256.Sum256(b) != want {
+		return nil, nil, fmt.Errorf("%s: %w: %s does not match it", sidecar, mapread.ErrChecksum, in)
 	}
 	doc, err := mapread.Decode(bytes.NewReader(b), lim)
 	if err != nil {
-		return nil, [32]byte{}, fmt.Errorf("verify: %s: %w", in, err)
+		return nil, nil, fmt.Errorf("%s: %w", in, err)
 	}
-	return doc, sum, nil
+	return doc, b, nil
 }
 
 // readAtMost reads path's first max+1 bytes, so a caller can tell a file
@@ -214,29 +253,18 @@ func readAtMost(path string, maxBytes int64) ([]byte, error) {
 	return io.ReadAll(io.LimitReader(f, maxBytes+1))
 }
 
-func readDocument(path string) (*mapread.Document, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = f.Close() }()
-	return mapread.Decode(f, mapread.DefaultLimits())
-}
-
 // readPrevious reads the latest release into a document mapread can
-// compare, recording in v.Previous what it held. A missing path or file is
-// no release; a release of another version or of the earlier shape is
-// none to compare, so verify checks the census against the floors.
+// compare, recording in v.Previous what it held. No path is no release, and
+// a release of another version or of the earlier shape is none to compare,
+// so verify checks the census against the floors.
 func readPrevious(path string, v *verdict) (*mapread.Document, error) {
 	v.Previous = previousNone
 	if path == "" {
 		return nil, nil
 	}
-	doc, err := readDocument(path)
+	doc, _, err := readChecked(path, path+".sha256")
 	_, other := errors.AsType[*mapread.VersionError](err)
 	switch {
-	case errors.Is(err, os.ErrNotExist):
-		return nil, nil
 	case other:
 		v.Previous = previousOther
 		return nil, nil
