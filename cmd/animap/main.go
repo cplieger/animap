@@ -5,6 +5,7 @@ package main
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -22,7 +23,7 @@ import (
 )
 
 const usage = `usage: animap verify -in file -sidecar file [-previous file] [-write-sidecar file]
-                      [-accept-shrink] [-accept-stale]
+                      [-accept-shrink] [-accept-stale] [-approved-sha256 hex]
 
 commands:
   verify  check a mapping export against its sidecar, decode it, check that
@@ -38,6 +39,11 @@ var (
 	// errUsage marks a bad invocation (exit 2) rather than a failed run (exit 1).
 	errUsage = errors.New("usage")
 	errStale = errors.New("verify: the export is stale")
+	// errVersion keeps every reader on the version it knows until a person
+	// has approved exactly this file.
+	errVersion = errors.New("the export is in another version of the format than the latest release: -approved-sha256 with its checksum lets it through")
+	// errApproval stops a run that would publish another file than the approved one.
+	errApproval = errors.New("the export is not the file -approved-sha256 names")
 	// errForeign keeps a member mapread would skip, such as a private one,
 	// out of a release.
 	errForeign = errors.New("the export is not the bytes mapread writes for it, so it may hold something the format does not define")
@@ -91,7 +97,10 @@ type verdict struct {
 	Notice         string          `json:"notice"`
 	Stale          []string        `json:"stale,omitempty"`
 	Census         mapread.Census  `json:"census"`
+	Version        int             `json:"version"`
 	Changed        bool            `json:"changed"`
+	// VersionChanged: only -approved-sha256 let the version pass.
+	VersionChanged bool `json:"version_changed,omitempty"`
 	// Shrunk: only -accept-shrink let the census pass.
 	Shrunk bool `json:"shrunk,omitempty"`
 }
@@ -105,6 +114,7 @@ func runVerify(args []string, stdout io.Writer, log *slog.Logger, now time.Time)
 	prevPath := fs.String("previous", "", "the latest release's animap.json, its animap.json.sha256 beside it (none: hold the census to the floors)")
 	acceptShrink := fs.Bool("accept-shrink", false, "accept a population under "+strconv.Itoa(mapread.KeepPercent)+" % of the latest release, never one at 0")
 	acceptStale := fs.Bool("accept-stale", false, "accept an export older than the freshness bounds")
+	approved := fs.String("approved-sha256", "", "the sha256 of an export approved to change the format's version")
 	if err := fs.Parse(args); err != nil {
 		return fmt.Errorf("%w: verify: %w", errUsage, err)
 	}
@@ -137,7 +147,8 @@ func runVerify(args []string, stdout io.Writer, log *slog.Logger, now time.Time)
 		log.Warn("verify: the export is stale, accepted with -accept-stale", "reasons", stale)
 		v.Stale = stale
 	}
-	if err := compare(*prevPath, *acceptShrink, &v); err != nil {
+	v.Version = doc.Version
+	if err := compare(*prevPath, *acceptShrink, approval{*approved, hex.EncodeToString(sum[:])}, &v); err != nil {
 		return err
 	}
 	if *writeSidecar != "" {
@@ -153,11 +164,15 @@ func runVerify(args []string, stdout io.Writer, log *slog.Logger, now time.Time)
 }
 
 // compare records in v the latest release at prevPath and checks v's
-// census against it, or against the floors when there is none to compare.
-func compare(prevPath string, acceptShrink bool, v *verdict) error {
+// version, unless the export is approved, and its census against it, the
+// census against the floors when there is none to compare.
+func compare(prevPath string, acceptShrink bool, ok approval, v *verdict) error {
 	prev, err := readPrevious(prevPath, v)
 	if err != nil {
 		return fmt.Errorf("verify: the latest release: %w", err)
+	}
+	if verr := checkVersion(prev, ok, v); verr != nil {
+		return verr
 	}
 	if prev != nil {
 		pp := mapread.CensusOf(prev)
@@ -180,6 +195,22 @@ func compare(prevPath string, acceptShrink bool, v *verdict) error {
 	}
 	if err != nil {
 		return fmt.Errorf("verify: %w", err)
+	}
+	return nil
+}
+
+// approval is the sha256 a person approved, "" for none, and the export's own.
+type approval struct{ given, export string }
+
+// checkVersion refuses an export in another version than prev, the latest
+// release, unless it is approved, and an approval of another file always.
+func checkVersion(prev *mapread.Document, ok approval, v *verdict) error {
+	if ok.given != "" && ok.given != ok.export {
+		return fmt.Errorf("verify: %w", errApproval)
+	}
+	v.VersionChanged = v.Previous == previousOther || v.Previous == previousEarlier && v.Version != 2 || prev != nil && prev.Version != v.Version
+	if v.VersionChanged && ok.given == "" {
+		return fmt.Errorf("verify: %w", errVersion)
 	}
 	return nil
 }

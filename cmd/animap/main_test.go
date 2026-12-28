@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -28,7 +29,13 @@ var now = time.Date(2026, 10, 21, 12, 0, 0, 0, time.UTC)
 
 func fresh(t *testing.T) *mapread.Document {
 	t.Helper()
-	f, err := os.Open(miniFixture)
+	return freshOf(t, miniFixture)
+}
+
+// freshOf is the fixture at path, built a day before now.
+func freshOf(t *testing.T, path string) *mapread.Document {
+	t.Helper()
+	f, err := os.Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,6 +69,13 @@ func writeExport(t *testing.T, b []byte) string {
 		t.Fatal(err)
 	}
 	return path
+}
+
+func must(b []byte, err error) []byte {
+	if err != nil {
+		panic(err)
+	}
+	return b
 }
 
 // noFloors lets the mini fixture pass the guard with no comparable release.
@@ -217,7 +231,8 @@ func TestVerifyWithNoComparableRelease(t *testing.T) {
 		"other version": {writeExport(t, []byte(`{"version":4}`)), previousOther},
 	} {
 		t.Run(name, func(t *testing.T) {
-			args := []string{"-in", in, "-accept-shrink"}
+			sum := sha256.Sum256(must(os.ReadFile(in)))
+			args := []string{"-in", in, "-accept-shrink", "-approved-sha256", hex.EncodeToString(sum[:])}
 			if tc.previous != "" {
 				args = append(args, "-previous", tc.previous)
 			}
@@ -231,6 +246,62 @@ func TestVerifyWithNoComparableRelease(t *testing.T) {
 				t.Errorf("verify = %v, %+v; want previous %s, changed, with no previous hash or census", err, v, tc.want)
 			}
 		})
+	}
+}
+
+// A change of the format's version, up or back, passes only with the checksum of exactly that file.
+func TestVerifyChangesTheVersionOnlyWhenApproved(t *testing.T) {
+	doc := fresh(t)
+	var rows []mapread.SeriesOrders
+	for i := range doc.Anime {
+		for j := range doc.Anime[i].Episodes {
+			if r := &doc.Anime[i].Episodes[j]; r.TVDB != nil {
+				for k := range *r.TVDB {
+					(*r.TVDB)[k].EpisodeIDs = nil // version 3 wants each record in its series' official order
+				}
+			}
+		}
+		for _, id := range doc.Anime[i].TVDBSeries() {
+			rows = append(rows, mapread.SeriesOrders{Series: id, Dead: true})
+		}
+	}
+	two := write(t, doc)
+	slices.SortFunc(rows, func(a, b mapread.SeriesOrders) int { return a.Series - b.Series })
+	doc.Version, doc.TVDB = 3, slices.CompactFunc(rows, func(a, b mapread.SeriesOrders) bool { return a.Series == b.Series })
+	three := write(t, doc)
+	unknown := writeExport(t, []byte(`{"version":4}`))
+	earlier := writeExport(t, must(os.ReadFile(earlierFixture)))
+	noFloors(t)
+	for name, tc := range map[string]struct{ in, previous string }{
+		"up": {three, two}, "back": {two, three}, "from one it cannot read": {three, unknown}, "from the earlier shape": {three, earlier},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b, err := os.ReadFile(tc.in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			sum := sha256.Sum256(b)
+			args := []string{"-in", tc.in, "-previous", tc.previous}
+			if _, err := verify(t, args...); !errors.Is(err, errVersion) {
+				t.Errorf("verify not approved = %v, want errVersion", err)
+			}
+			v, err := verify(t, append(slices.Clone(args), "-approved-sha256", hex.EncodeToString(sum[:]))...)
+			if err != nil || !v.VersionChanged {
+				t.Errorf("verify approved = %+v, %v; want the change let through", v, err)
+			}
+		})
+	}
+	t.Run("the same version needs none", func(t *testing.T) {
+		if v, err := verify(t, "-in", three, "-previous", three); err != nil || v.VersionChanged || v.Version != 3 {
+			t.Errorf("verify = %+v, %v; want version 3 unchanged", v, err)
+		}
+	})
+	for _, wrong := range []string{strings.Repeat("a", 64), "x"} {
+		for name, previous := range map[string]string{"another version": two, "the same version": three} {
+			if _, err := verify(t, "-in", three, "-previous", previous, "-approved-sha256", wrong); !errors.Is(err, errApproval) {
+				t.Errorf("verify after %s, approved with %q = %v, want errApproval", name, wrong, err)
+			}
+		}
 	}
 }
 

@@ -17,6 +17,8 @@
 #   ACCEPT_SHRINK=1 or true  pass -accept-shrink to verify
 #   ACCEPT_STALE=1 or true  pass -accept-stale to verify
 #   REASON  why, required with either, which the release notes carry
+#   APPROVED_SHA256  the sha256 of the one export allowed to be in another
+#     version of the format than the latest release
 #   DRY_RUN=1  stop before signing and releasing; unset or empty is 0, and
 #     any value but 0 or 1 is read as 1
 #   GITHUB_SHA  the commit to tag; a dry run defaults to HEAD
@@ -50,6 +52,11 @@ read_switch() {
   esac
 }
 
+bad_approval() {
+  echo "publish: ERROR APPROVED_SHA256 is not a sha256 in lower-case hex" >&2
+  exit 1
+}
+
 # read_options reads DRY_RUN, ACCEPT_SHRINK, ACCEPT_STALE and REASON.
 # DRY_RUN decides whether a release is created, so a value it cannot read
 # creates none; an override it cannot read, or one with no reason, stops the
@@ -64,6 +71,12 @@ read_options() {
   esac
   ACCEPT_SHRINK=$(read_switch ACCEPT_SHRINK "${ACCEPT_SHRINK:-}") || exit 1
   ACCEPT_STALE=$(read_switch ACCEPT_STALE "${ACCEPT_STALE:-}") || exit 1
+  APPROVED_SHA256=${APPROVED_SHA256:-}
+  case "$APPROVED_SHA256" in
+    '') ;;
+    *[!0-9a-f]*) bad_approval ;;
+    *) [ "${#APPROVED_SHA256}" -eq 64 ] || bad_approval ;;
+  esac
   # One line, as the release notes print it.
   REASON=$(printf '%s' "${REASON:-}" | tr -s '[:space:]' ' ' | sed 's/^ //; s/ $//')
   if [ "$ACCEPT_SHRINK$ACCEPT_STALE" != 00 ] && [ -z "$REASON" ]; then
@@ -186,6 +199,9 @@ write_notes() {
   if [ "$(jq -r .previous "$1")" = earlier-shape ]; then
     printf 'This release changes the file to a new shape of format version 2, described in [docs/schema.md](https://github.com/%s/blob/main/docs/schema.md). Entries without an AniList id were removed by the change.\n\n' "$REPO"
   fi
+  if [ "$(jq -r '.version_changed // false' "$1")" = true ]; then
+    printf 'This release changes the file to version %s of the format, described in [docs/schema.md](https://github.com/%s/blob/main/docs/schema.md). A program that reads the file needs a reader that knows this version.\n\n' "$(jq -r .version "$1")" "$REPO"
+  fi
   jq -r '.notice, ""' "$1"
   cat <<EOF
 Verify the download:
@@ -242,6 +258,9 @@ release() {
   fi
   if [ "$ACCEPT_STALE" = 1 ]; then
     set -- "$@" -accept-stale
+  fi
+  if [ -n "$APPROVED_SHA256" ]; then
+    set -- "$@" -approved-sha256 "$APPROVED_SHA256"
   fi
   (cd "$ROOT" && go run ./cmd/animap verify "$@") >"$WORK/stats.json"
   HASH=$(jq -r .content_hash "$WORK/stats.json")

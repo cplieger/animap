@@ -29,6 +29,10 @@ on:
         description: Why a check is overridden, written to the release notes
         type: string
         default: ""
+      approved_sha256:
+        description: The sha256, in lower-case hex, of the one export allowed to change the format's version
+        type: string
+        default: ""
       export_tag:
         description: The export release to read instead of the latest (an export- tag)
         type: string
@@ -97,6 +101,7 @@ jobs:
           ACCEPT_SHRINK: ${{ inputs.accept_shrink == true }}
           ACCEPT_STALE: ${{ inputs.accept_stale == true }}
           REASON: ${{ inputs.reason }}
+          APPROVED_SHA256: ${{ inputs.approved_sha256 }}
           DRY_RUN: ${{ inputs.dry_run == true && '1' || '0' }}
         run: bash scripts/publish.sh release "$RUNNER_TEMP/export"
 

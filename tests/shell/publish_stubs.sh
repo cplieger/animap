@@ -20,7 +20,7 @@ REPO_COPY="$WORK/repo"
 SHA256SUM=$(command -v sha256sum)
 STUB_LOG="$WORK/stub.log"
 STUB_DIR="$WORK/stub"
-export EXPORT_TOKEN PUBLIC_TOKEN SHA REPO_COPY SHA256SUM STUB_LOG STUB_DIR
+export EXPORT_TOKEN PUBLIC_TOKEN SHA HASH REPO_COPY SHA256SUM STUB_LOG STUB_DIR
 
 # setup_publish copies $ENTRYPOINT into a repository of its own, so a dry
 # run's ./animap.json lands there, and writes the stubs and the export.
@@ -154,7 +154,8 @@ EOF
 printf 'go %s\n' "$*" >>"$STUB_LOG"
 [ "$PWD" = "$REPO_COPY" ] || exit 97
 # verify -in DIR/animap.json -sidecar DIR/animap.json.sha256 -previous FILE
-# -write-sidecar FILE, then -accept-shrink and -accept-stale when given.
+# -write-sidecar FILE, then -accept-shrink, -accept-stale and
+# -approved-sha256 $HASH when given.
 unexpected() {
   echo "stub go: unexpected argv: $*" >&2
   exit 99
@@ -164,10 +165,9 @@ case "$5" in */animap.json) ;; *) unexpected "$@" ;; esac
 case "$9" in */previous/animap.json) ;; *) unexpected "$@" ;; esac
 case "${11}" in */animap.json.sha256) ;; *) unexpected "$@" ;; esac
 [ "$7" = "$5.sha256" ] && [ "${11}" != "$7" ] || exit 97
-case "${*:12}" in
-  '' | -accept-shrink | -accept-stale | '-accept-shrink -accept-stale') ;;
-  *) unexpected "$@" ;;
-esac
+rest=" ${*:12}"
+rest=${rest#" -accept-shrink"} rest=${rest#" -accept-stale"} rest=${rest#" -approved-sha256 $HASH"}
+[ -z "${rest# }" ] || unexpected "$@"
 if [ ! -f "$5" ] || [ ! -f "$7" ] || [ ! -f "$9" ] || [ ! -f "$9.sha256" ]; then
   echo "verify: open: no such file or directory" >&2
   exit 1
@@ -242,7 +242,7 @@ publish() {
   [ -z "${BEFORE_PUBLISH:-}" ] || "$BEFORE_PUBLISH"
   : >"$STUB_LOG"
   _rc=0
-  (cd "$REPO_COPY" && env -u DRY_RUN -u ACCEPT_STALE -u REASON -u ACCEPT_SHRINK -u EXPORT_TAG -u GITHUB_SHA \
+  (cd "$REPO_COPY" && env -u DRY_RUN -u ACCEPT_STALE -u REASON -u ACCEPT_SHRINK -u EXPORT_TAG -u GITHUB_SHA -u APPROVED_SHA256 \
     -u ANIMAP_EXPORT_TOKEN -u GH_TOKEN -u GITHUB_TOKEN -u GITHUB_REPOSITORY \
     "${assign[@]}" "${PUBLISH_SHELL:-bash}" scripts/publish.sh "$@") >"$WORK/out" 2>"$WORK/err" || _rc=$?
   _out=$(cat "$WORK/out")

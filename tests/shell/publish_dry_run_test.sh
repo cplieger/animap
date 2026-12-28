@@ -16,14 +16,15 @@ ENTRYPOINT="${PUBLISH_SH:-$REPO_ROOT/scripts/publish.sh}"
 . "$(dirname -- "$0")/publish_stubs.sh"
 load_function read_switch
 load_function read_options
-export -f read_switch read_options
+load_function bad_approval
+export -f read_switch read_options bad_approval
 setup_publish
 
 # options <NAME=value|unset NAME>...: run the shipped read_options in a child
 # with publish.sh's options and print what it settled on.
 options() {
   _rc=0
-  _out=$(env -u DRY_RUN -u ACCEPT_SHRINK -u ACCEPT_STALE -u REASON "$@" bash -c \
+  _out=$(env -u DRY_RUN -u ACCEPT_SHRINK -u ACCEPT_STALE -u REASON -u APPROVED_SHA256 "$@" bash -c \
     'set -euo pipefail; read_options; printf "DRY_RUN=%s ACCEPT_SHRINK=%s ACCEPT_STALE=%s REASON=%s\n" "$DRY_RUN" "$ACCEPT_SHRINK" "$ACCEPT_STALE" "$REASON"' \
     2>"$WORK/err") || _rc=$?
   _err=$(cat "$WORK/err")
@@ -253,5 +254,21 @@ if command -v dash >/dev/null 2>&1; then
 else
   skip "dry run under dash" "dash is not installed"
 fi
+
+# --- the one file approved to change the version ----------------------------------
+publish DRY_RUN=1 APPROVED_SHA256="$HASH" ANIMAP_EXPORT_TOKEN="$EXPORT_TOKEN" GH_TOKEN="$PUBLIC_TOKEN" GITHUB_SHA="$SHA"
+[ "$_rc" -eq 0 ] && logged "^go run ./cmd/animap verify .* -approved-sha256 $HASH\$" \
+  && ok "APPROVED_SHA256 reaches verify" \
+  || no "APPROVED_SHA256 reaches verify" "rc=$_rc err=$_err log=$_log"
+publish "${dry[@]}" ACCEPT_SHRINK=1 ACCEPT_STALE=1 REASON=held APPROVED_SHA256="$HASH"
+[ "$_rc" -eq 0 ] && logged "^go run ./cmd/animap verify .* -accept-shrink -accept-stale -approved-sha256 $HASH\$" \
+  && ok "APPROVED_SHA256 goes beside both overrides" \
+  || no "APPROVED_SHA256 beside both overrides" "rc=$_rc err=$_err log=$_log"
+for bad in x "${HASH}0" "${HASH%?}" "$(printf '%s' "$HASH" | tr a A)" "$HASH -accept-stale"; do
+  options APPROVED_SHA256="$bad"
+  [ "$_rc" -ne 0 ] && [ "$_err" = "publish: ERROR APPROVED_SHA256 is not a sha256 in lower-case hex" ] \
+    && ok "APPROVED_SHA256 '${bad:0:12}' stops the run" \
+    || no "APPROVED_SHA256 '${bad:0:12}'" "rc=$_rc out=$_out err=$_err"
+done
 
 report
