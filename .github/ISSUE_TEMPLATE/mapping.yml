@@ -1,0 +1,28 @@
+name: Wrong or missing match
+description: An anime, an episode or a film in animap.json leads to the wrong place or to none.
+title: "Wrong match: "
+labels: [mapping]
+body:
+  - type: input
+    id: anime
+    attributes:
+      label: Anime
+      description: The address of the anime at AniList or AniDB. A weekly run reads it and checks the matches of this anime again.
+      placeholder: https://anilist.co/anime/21
+    validations:
+      required: true
+  - type: input
+    id: episode
+    attributes:
+      label: Episode
+      description: The number of the wrong episode at that site, such as 12, or S1 for special 1 at AniDB. Leave it empty if you do not know the number, or if more than one episode is wrong.
+      placeholder: "12"
+    validations:
+      required: false
+  - type: textarea
+    id: wrong
+    attributes:
+      label: What is wrong
+      description: What the file says, what it should say, and the page that shows it. Only people read this field.
+    validations:
+      required: false

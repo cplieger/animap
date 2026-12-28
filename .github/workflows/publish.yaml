@@ -11,6 +11,7 @@ on:
       - cmd/**
       - internal/**
       - scripts/publish.sh
+      - scripts/reports.sh
       - .github/workflows/publish.yaml
   schedule:
     - cron: "0 12 * * *"
@@ -98,3 +99,23 @@ jobs:
           REASON: ${{ inputs.reason }}
           DRY_RUN: ${{ inputs.dry_run == true && '1' || '0' }}
         run: bash scripts/publish.sh release "$RUNNER_TEMP/export"
+
+  # Answers the reports of wrong matches the export has checked. A job of its
+  # own, so what may write issues neither signs nor releases.
+  reports:
+    needs: publish
+    if: inputs.dry_run != true
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: read # the latest release
+      issues: write # the comment, and closing the issue
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Answer the reports
+        env:
+          ANIMAP_EXPORT_TOKEN: ${{ secrets.ANIMAP_EXPORT_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/reports.sh

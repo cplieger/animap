@@ -120,7 +120,7 @@ TVDB data is provided by [TheTVDB](https://thetvdb.com), which gives the series 
 
 ## Contributing
 
-Pull requests are welcome for the code and docs. A bad mapping is reported in an issue with the AniList or AniDB id, what the file says and should say, and the page that shows it. See [CONTRIBUTING.md](CONTRIBUTING.md).
+Pull requests are welcome for the code and docs. To report a wrong or missing match, fill in [the form](https://github.com/cplieger/animap/issues/new?template=mapping.yml) with the address of the anime at AniList or AniDB. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Disclaimer
 
