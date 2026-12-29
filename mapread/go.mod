@@ -2,7 +2,7 @@ module github.com/cplieger/animap/mapread
 
 go 1.27.5
 
-require github.com/cplieger/go/httpclient/v2 v2.0.0-dev.43
+require github.com/cplieger/go/httpclient/v2 v2.0.0-dev.44
 
 require (
 	github.com/cplieger/go/filesafe v1.3.0-dev.24 // indirect
