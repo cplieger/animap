@@ -19,7 +19,7 @@ import (
 
 	"github.com/cplieger/animap/internal/release"
 	"github.com/cplieger/animap/mapread"
-	"github.com/cplieger/go/slogx"
+	"github.com/cplieger/go/core/slogx"
 )
 
 const usage = `usage: animap verify -in file -sidecar file [-previous file] [-write-sidecar file]
