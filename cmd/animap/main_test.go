@@ -268,6 +268,13 @@ func TestVerifyChangesTheVersionOnlyWhenApproved(t *testing.T) {
 	two := write(t, doc)
 	slices.SortFunc(rows, func(a, b mapread.SeriesOrders) int { return a.Series - b.Series })
 	doc.Version, doc.TVDB = 3, slices.CompactFunc(rows, func(a, b mapread.SeriesOrders) bool { return a.Series == b.Series })
+	// Version 2 cannot state a place on TMDB TV, so the way back drops them all.
+	placed := &doc.Anime[slices.IndexFunc(doc.Anime, func(a mapread.Anime) bool { return len(a.Episodes) > 0 })]
+	ids := make([]int, placed.Episodes[0].End-placed.Episodes[0].Start+1)
+	for i := range ids {
+		ids[i] = 50001 + i
+	}
+	placed.TMDBTVID, placed.Episodes[0].TMDBTV = 800, &[]mapread.TMDBTarget{{Season: 1, Episode: 1, EpisodeIDs: ids}}
 	three := write(t, doc)
 	unknown := writeExport(t, []byte(`{"version":4}`))
 	earlier := writeExport(t, must(os.ReadFile(earlierFixture)))

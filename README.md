@@ -95,7 +95,7 @@ A run stops before publishing when one of these checks fails, and the previous r
 - The latest release cannot be read or does not match its `.sha256` file.
 - The file is dated in the future, or its AniDB title list more than a day ahead.
 - The file was built more than 8 days ago, or its AniDB title list is more than 22 days old. The maintainer can accept an old file on a manual run, and the release notes then say so and why.
-- Any of seven counts falls below 90% of the latest release, unless the maintainer accepts the drop on a manual run, and the release notes then say so and why. The seven are AniList entries, AniList entries with parts, anime on TheTVDB, AniDB episodes on TheTVDB, AniDB episodes with a TMDB movie, AniDB episode ids and TheTVDB episode ids. No manual run lets a count the latest release held fall to 0, or lets a count miss its fixed floor when there is no latest release of this shape.
+- Any of eight counts falls below 90% of the latest release, unless the maintainer accepts the drop on a manual run, and the release notes then say so and why. The eight are AniList entries, AniList entries with parts, anime on TheTVDB, AniDB episodes on TheTVDB, AniDB episodes with a TMDB movie, AniDB episode ids, TheTVDB episode ids and, from format version 3 on, AniDB episodes on TMDB TV. No manual run lets a count the latest release held fall to 0, or lets a count miss its fixed floor when there is no latest release of this shape.
 
 ## Data sources and licence
 

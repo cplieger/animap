@@ -2,6 +2,13 @@
 
 Each section below is one change that needs an edit in your code, newest first. To see the steps between the version you pin and the one you move to, run `git diff mapread/<old tag>..mapread/<new tag> -- mapread/docs/migrating.md` in a clone of this repository, for example `git diff mapread/v0.3.4-dev.1..mapread/v0.4.0-dev.3 -- mapread/docs/migrating.md`.
 
+## The census counts the episodes on TMDB TV
+
+`Census` has an eighth count, `EpisodesOnTMDBTV`, in JSON `episodes_on_tmdb_tv`, 0 for a version 2 file. A program that only reads the file changes nothing. If yours publishes the file:
+
+1. Set `EpisodesOnTMDBTV` to 0 in the previous census before `CheckShrink` when your new file is version 2, or a change back from version 3 is refused.
+2. Write `Census` literals with field names.
+
 ## Version 3 marks parts and repeats on TMDB too
 
 `TMDBPlacement` and `TMDBTarget` have the mark `Share`, and `AtTMDBTV` and `AtTMDBTVEpisodeID` answer with it in `Landing`. `mapread/v0.7.0-dev.2` reads a file with the mark and leaves it out.

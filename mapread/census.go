@@ -15,12 +15,14 @@ type Census struct {
 	EpisodesWithMovies int `json:"episodes_with_movies"`
 	AniDBEpisodeIDs    int `json:"anidb_episode_ids"`
 	TVDBEpisodeIDs     int `json:"tvdb_episode_ids"`
+	EpisodesOnTMDBTV   int `json:"episodes_on_tmdb_tv"`
 }
 
 // CensusOf counts doc, which must be one Decode returned: its entries and
 // those with parts, the anime rows on any TVDB series, the AniDB episodes
-// that land on TVDB or state a TMDB movie, the AniDB episode ids listed, and
-// the TVDB episode ids the targets give.
+// that land on TVDB or state a TMDB movie, the AniDB episode ids listed, the
+// TVDB episode ids the targets give, and the AniDB episodes on TMDB TV, 0 in
+// version 2.
 func CensusOf(doc *Document) Census {
 	c := Census{Entries: len(doc.Entries)}
 	for i := range doc.Entries {
@@ -42,6 +44,9 @@ func (c *Census) addAnime(a *Anime) {
 		if len(r.targets()) > 0 {
 			c.EpisodesOnTVDB += n
 			onTVDB = true
+		}
+		if len(r.tmdbTargets()) > 0 {
+			c.EpisodesOnTMDBTV += n
 		}
 		if len(r.TMDBMovies) > 0 {
 			c.EpisodesWithMovies += n
@@ -101,13 +106,15 @@ var populations = []struct {
 	{func(c *Census) int { return c.EpisodesWithMovies }, "episodes_with_movies"},
 	{func(c *Census) int { return c.AniDBEpisodeIDs }, "anidb_episode_ids"},
 	{func(c *Census) int { return c.TVDBEpisodeIDs }, "tvdb_episode_ids"},
+	{func(c *Census) int { return c.EpisodesOnTMDBTV }, "episodes_on_tmdb_tv"},
 }
 
 // CheckShrink judges c against prev, the census of the release c
 // replaces. A population prev holds may never reach 0. Without
 // acceptShrink each must reach the least whole count that keeps
 // KeepPercent percent of prev's: with KeepPercent at 90, 900 of 1,000
-// and 901 of 1,001.
+// and 901 of 1,001. A version 2 document that replaces one of version 3 is
+// judged against prev with EpisodesOnTMDBTV set to 0, which it cannot state.
 func (c Census) CheckShrink(prev Census, acceptShrink bool) error {
 	for _, p := range populations {
 		was, now := p.of(&prev), p.of(&c)

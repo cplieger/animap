@@ -176,6 +176,9 @@ func compare(prevPath string, acceptShrink bool, ok approval, v *verdict) error 
 	}
 	if prev != nil {
 		pp := mapread.CensusOf(prev)
+		if v.Version < 3 { // it cannot state them
+			pp.EpisodesOnTMDBTV = 0
+		}
 		v.PreviousCensus = &pp
 		if v.PreviousHash, err = mapread.ContentHash(prev); err != nil {
 			return err

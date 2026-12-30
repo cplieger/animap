@@ -186,7 +186,7 @@ write_notes() {
     "revision: \(.revision)",
     "titles_dump: \(.titles_dump)",
     "",
-    "AniList entries: \(.census.entries). AniList entries with AniDB parts: \(.census.entries_with_parts). Anime on TVDB: \(.census.rows_on_tvdb). AniDB episodes on TVDB: \(.census.episodes_on_tvdb). AniDB episodes with a TMDB movie: \(.census.episodes_with_movies). AniDB episode ids: \(.census.anidb_episode_ids). TVDB episode ids: \(.census.tvdb_episode_ids).",
+    "AniList entries: \(.census.entries). AniList entries with AniDB parts: \(.census.entries_with_parts). Anime on TVDB: \(.census.rows_on_tvdb). AniDB episodes on TVDB: \(.census.episodes_on_tvdb). AniDB episodes with a TMDB movie: \(.census.episodes_with_movies). AniDB episode ids: \(.census.anidb_episode_ids). TVDB episode ids: \(.census.tvdb_episode_ids)." + (if (.census.episodes_on_tmdb_tv // 0) > 0 then " AniDB episodes on TMDB TV: \(.census.episodes_on_tmdb_tv)." else "" end),
     ""' "$1"
   # verify says what was out of bound only when an override let it pass. Its
   # shrunk stands for one count or more, so each count that fell is listed.

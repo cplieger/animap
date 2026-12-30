@@ -17,7 +17,7 @@ func censusSample() *Document {
 			{AniDBID: 2, TVDBID: 3, Last: Last{Regular: 12, Special: 2}, EpisodesListed: true, Episodes: []Run{
 				{Kind: Regular, Start: 1, End: 10, AniDBEpisodeIDs: []int{21, 22, 23, 24, 25, 26, 27, 28, 29, 30}, TVDB: targets(at(1, 1))},
 				{Kind: Regular, Start: 11, End: 12, TVDB: targets()},
-				{Kind: Special, Start: 1, End: 2, TMDBMovies: []int{5, 6}},
+				{Kind: Special, Start: 1, End: 2, TMDBMovies: []int{5, 6}, TMDBTV: &[]TMDBTarget{{Show: 9, Season: 0, Episode: 1, EpisodeIDs: []int{91, 92}}}},
 			}},
 			{AniDBID: 8, Last: Last{Special: 1}, Episodes: []Run{
 				{Kind: Special, Start: 1, End: 1, TVDB: targets(Target{Series: 4, Season: 0, Episode: 1, EpisodeIDs: []int{41}}, Target{Series: 5, Season: 1, Episode: 1, EpisodeIDs: []int{51}}, on(6, 1, 1))},
@@ -34,7 +34,7 @@ func censusSample() *Document {
 }
 
 func TestCensusOf(t *testing.T) {
-	want := Census{Entries: 3, EntriesWithParts: 2, RowsOnTVDB: 3, EpisodesOnTVDB: 11, EpisodesWithMovies: 2, AniDBEpisodeIDs: 10, TVDBEpisodeIDs: 2}
+	want := Census{Entries: 3, EntriesWithParts: 2, RowsOnTVDB: 3, EpisodesOnTVDB: 11, EpisodesWithMovies: 2, AniDBEpisodeIDs: 10, TVDBEpisodeIDs: 2, EpisodesOnTMDBTV: 2}
 	if got := CensusOf(censusSample()); got != want {
 		t.Errorf("CensusOf = %+v, want %+v", got, want)
 	}
@@ -91,12 +91,12 @@ func TestCensusPopulationsMatchTheJSONNames(t *testing.T) {
 }
 
 func TestCensusJSON(t *testing.T) {
-	c := Census{Entries: 1, EntriesWithParts: 2, RowsOnTVDB: 3, EpisodesOnTVDB: 4, EpisodesWithMovies: 5, AniDBEpisodeIDs: 6, TVDBEpisodeIDs: 7}
+	c := Census{Entries: 1, EntriesWithParts: 2, RowsOnTVDB: 3, EpisodesOnTVDB: 4, EpisodesWithMovies: 5, AniDBEpisodeIDs: 6, TVDBEpisodeIDs: 7, EpisodesOnTMDBTV: 8}
 	b, err := json.Marshal(c)
 	if err != nil {
 		t.Fatal(err)
 	}
-	const want = `{"entries":1,"entries_with_parts":2,"rows_on_tvdb":3,"episodes_on_tvdb":4,"episodes_with_movies":5,"anidb_episode_ids":6,"tvdb_episode_ids":7}`
+	const want = `{"entries":1,"entries_with_parts":2,"rows_on_tvdb":3,"episodes_on_tvdb":4,"episodes_with_movies":5,"anidb_episode_ids":6,"tvdb_episode_ids":7,"episodes_on_tmdb_tv":8}`
 	if string(b) != want {
 		t.Errorf("Marshal = %s, want %s", b, want)
 	}
@@ -214,7 +214,7 @@ func TestCheckShrinkNearTheIntTop(t *testing.T) {
 }
 
 func TestCheckFloors(t *testing.T) {
-	floors := Census{Entries: 10000, EntriesWithParts: 6500, RowsOnTVDB: 3500, EpisodesOnTVDB: 70000, EpisodesWithMovies: 1400, AniDBEpisodeIDs: 145000, TVDBEpisodeIDs: 70000}
+	floors := Census{Entries: 10000, EntriesWithParts: 6500, RowsOnTVDB: 3500, EpisodesOnTVDB: 70000, EpisodesWithMovies: 1400, AniDBEpisodeIDs: 145000, TVDBEpisodeIDs: 70000, EpisodesOnTMDBTV: 60000}
 	wantShrink(t, floors.CheckFloors(floors), nil)
 	wantShrink(t, filled(1_000_000).CheckFloors(floors), nil)
 	wantShrink(t, Census{}.CheckFloors(Census{}), nil)
