@@ -58,14 +58,15 @@ jq '.entries[] | select(.anilist_id == 1)' animap.json
 
 Read `version` first. It changes only when the format breaks.
 
-Each release also carries `animap.json.sha256`, and GitHub holds an [attestation](https://docs.github.com/en/actions/concepts/security/artifact-attestations) that this repository's publish workflow made `animap.json`. To check a download:
+Each release also carries `animap.json.sha256`, and GitHub holds an [attestation](https://docs.github.com/en/actions/concepts/security/artifact-attestations) that this repository's publish workflow checked and published `animap.json`. To check a download:
 
 ```sh
 sha256sum -c animap.json.sha256
-gh attestation verify animap.json --repo cplieger/animap
+gh attestation verify animap.json --repo cplieger/animap \
+  --signer-workflow cplieger/animap/.github/workflows/publish.yaml --source-ref refs/heads/main
 ```
 
-The first command finds a damaged download. The second needs the [GitHub CLI](https://cli.github.com/) and proves where the file comes from. Releases up to v2026.12.28 have no attestation. They carry a [cosign](https://docs.sigstore.dev/) signature, `animap.json.sigstore.json`.
+The first command finds a damaged download. The second needs the [GitHub CLI](https://cli.github.com/), signed in, and proves that the file is one this workflow released. Releases up to v2026.12.28 have no attestation. They carry a [cosign](https://docs.sigstore.dev/) signature, `animap.json.sigstore.json`.
 
 To run the publish checks on a file yourself, run this with Go from the repository root:
 

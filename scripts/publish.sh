@@ -213,7 +213,8 @@ Verify the download:
 
 \`\`\`sh
 sha256sum -c animap.json.sha256
-gh attestation verify animap.json --repo ${REPO}
+gh attestation verify animap.json --repo ${REPO} \\
+  --signer-workflow ${REPO}/.github/workflows/publish.yaml --source-ref refs/heads/main
 \`\`\`
 EOF
 }

@@ -63,7 +63,7 @@ created=$(cat "$STUB_DIR/created" 2>/dev/null)
   || no "export token in the release step" "log=$_log"
 notes=$(cat "$STUB_DIR/notes.created" 2>/dev/null)
 [[ "$notes" == "content_hash: $HASH"$'\n'"revision: rev-1"$'\n'"titles_dump: 2026-10-19"$'\n\n'"AniList entries: 21000."* ]] \
-  && [[ "$notes" == *"the notice"*"sha256sum -c animap.json.sha256"$'\n'"gh attestation verify animap.json --repo cplieger/animap"$'\n'* ]] \
+  && [[ "$notes" == *"the notice"*"sha256sum -c animap.json.sha256"$'\n'"gh attestation verify animap.json --repo cplieger/animap "\\$'\n'"  --signer-workflow cplieger/animap/.github/workflows/publish.yaml --source-ref refs/heads/main"$'\n'* ]] \
   && [[ "$notes" != *"overridden"* ]] \
   && ok "the notes open with the content hash, revision and dump date lines, then the census, notice and verification" \
   || no "release notes" "notes=$notes"
