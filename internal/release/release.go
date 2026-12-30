@@ -12,10 +12,11 @@ import (
 )
 
 // Floors apply when there is no comparable previous release: about half
-// of the census of the 2026-10-20 export.
+// of the census of the 2026-10-20 export, and for TMDB TV, which version 3
+// alone states, of the first count on 2026-12-29.
 var Floors = mapread.Census{
 	Entries: 10000, EntriesWithParts: 6500, RowsOnTVDB: 3500,
-	EpisodesOnTVDB: 70000, EpisodesWithMovies: 1400, AniDBEpisodeIDs: 145000, TVDBEpisodeIDs: 70000,
+	EpisodesOnTVDB: 70000, EpisodesWithMovies: 1400, AniDBEpisodeIDs: 145000, TVDBEpisodeIDs: 70000, EpisodesOnTMDBTV: 70000,
 }
 
 const (

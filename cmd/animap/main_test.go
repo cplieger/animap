@@ -303,6 +303,16 @@ func TestVerifyChangesTheVersionOnlyWhenApproved(t *testing.T) {
 			t.Errorf("verify = %+v, %v; want version 3 unchanged", v, err)
 		}
 	})
+	t.Run("version 3 alone has a floor for TMDB TV", func(t *testing.T) {
+		noFloors(t)
+		release.Floors.EpisodesOnTMDBTV = 1 << 20
+		if _, err := verify(t, "-in", two); err != nil {
+			t.Errorf("verify of version 2 = %v, want no floor for what it cannot state", err)
+		}
+		if _, err := verify(t, "-in", three); !errors.Is(err, mapread.ErrShrunk) {
+			t.Errorf("verify of version 3 = %v, want ErrShrunk", err)
+		}
+	})
 	for _, wrong := range []string{strings.Repeat("a", 64), "x"} {
 		for name, previous := range map[string]string{"another version": two, "the same version": three} {
 			if _, err := verify(t, "-in", three, "-previous", previous, "-approved-sha256", wrong); !errors.Is(err, errApproval) {

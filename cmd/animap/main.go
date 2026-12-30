@@ -175,10 +175,7 @@ func compare(prevPath string, acceptShrink bool, ok approval, v *verdict) error 
 		return verr
 	}
 	if prev != nil {
-		pp := mapread.CensusOf(prev)
-		if v.Version < 3 { // it cannot state them
-			pp.EpisodesOnTMDBTV = 0
-		}
+		pp := statable(mapread.CensusOf(prev), v.Version)
 		v.PreviousCensus = &pp
 		if v.PreviousHash, err = mapread.ContentHash(prev); err != nil {
 			return err
@@ -192,7 +189,7 @@ func compare(prevPath string, acceptShrink bool, ok approval, v *verdict) error 
 			err = fmt.Errorf("%w; from %+v to %+v", err, *v.PreviousCensus, v.Census)
 		}
 	} else {
-		if err = v.Census.CheckFloors(release.Floors); err != nil {
+		if err = v.Census.CheckFloors(statable(release.Floors, v.Version)); err != nil {
 			err = fmt.Errorf("%w; the export holds %+v", err, v.Census)
 		}
 	}
@@ -200,6 +197,14 @@ func compare(prevPath string, acceptShrink bool, ok approval, v *verdict) error 
 		return fmt.Errorf("verify: %w", err)
 	}
 	return nil
+}
+
+// statable is c, what an export of version is compared with, without the count that version cannot state.
+func statable(c mapread.Census, version int) mapread.Census {
+	if version < 3 {
+		c.EpisodesOnTMDBTV = 0
+	}
+	return c
 }
 
 // approval is the sha256 a person approved, "" for none, and the export's own.
