@@ -16,7 +16,9 @@ A new or changed field in `animap.json` lands in one change in every place that 
 
 - the types in `mapread`, with their check in `mapread`'s decoder
 - `docs/animap.schema.json`
+- `docs/animap.schema-3.json`
 - `docs/schema.md`
+- `docs/schema-3.md`
 - the README's [API](README.md#api) list, and `mapread/README.md` when a lookup changes
 
 The file is built with `mapread`'s encoder, so a format change reaches the file only after a `mapread` release. The tests compare the JSON Schema's member names with the types, and the schema with the decoder over `mapread`'s fixtures, but nothing catches stale prose in either page.

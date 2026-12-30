@@ -74,7 +74,7 @@ It checks the file against its `.sha256`, prints the content hash and the counts
 
 ## API
 
-The format is described in [docs/schema.md](docs/schema.md), with a JSON Schema in [docs/animap.schema.json](docs/animap.schema.json). The Go module [mapread](mapread/README.md) reads it and answers the lookups.
+The format is described in [docs/schema.md](docs/schema.md), with a JSON Schema in [docs/animap.schema.json](docs/animap.schema.json). Version 3, which is not published yet, is described in [docs/schema-3.md](docs/schema-3.md). The Go module [mapread](mapread/README.md) reads it and answers the lookups.
 
 - Top level: `version`, `generated_at`, `sources`, `attribution`, `anime` and `entries`.
 - Anime rows: `anidb_id`, `type`, `tvdb_id`, `mal_ids`, `last`, `episodes_listed` and `episodes`, the runs.
@@ -95,7 +95,7 @@ A run stops before publishing when one of these checks fails, and the previous r
 - The latest release cannot be read or does not match its `.sha256` file.
 - The file is dated in the future, or its AniDB title list more than a day ahead.
 - The file was built more than 8 days ago, or its AniDB title list is more than 22 days old. The maintainer can accept an old file on a manual run, and the release notes then say so and why.
-- Any of eight counts falls below 90% of the latest release, unless the maintainer accepts the drop on a manual run, and the release notes then say so and why. The eight are AniList entries, AniList entries with parts, anime on TheTVDB, AniDB episodes on TheTVDB, AniDB episodes with a TMDB movie, AniDB episode ids, TheTVDB episode ids and, from format version 3 on, AniDB episodes on TMDB TV. No manual run lets a count the latest release held fall to 0, or lets a count miss its fixed floor when the latest release does not state it.
+- Any of eight counts falls below 90% of the latest release, unless the maintainer accepts the drop on a manual run, and the release notes then say so and why. The eight are AniList entries, AniList entries with parts, anime on TheTVDB, AniDB episodes on TheTVDB, AniDB episodes with a TMDB movie, AniDB episode ids, TheTVDB episode ids and, from format version 3 on, AniDB episodes on TMDB TV. No manual run lets a count the latest release held fall to 0, or lets a count miss its fixed floor when the latest release does not state it. A count that the file's version cannot state is left out.
 
 ## Data sources and licence
 
@@ -112,6 +112,7 @@ TVDB data is provided by [TheTVDB](https://thetvdb.com), which gives the series 
 ## Documentation
 
 - [The animap.json schema](docs/schema.md) lists every field and how to read an episode's placement.
+- [Version 3 of the schema](docs/schema-3.md) says what the next version adds.
 - [mapread](mapread/README.md) is the Go module that reads, verifies and looks up the file.
 - [Data sources and licences](docs/sources.md) covers each source and its licence.
 

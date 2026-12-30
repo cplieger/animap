@@ -1,0 +1,199 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/cplieger/animap/blob/main/docs/animap.schema-3.json",
+  "title": "animap.json",
+  "description": "Anime ID mapping between AniDB, AniList, MyAnimeList, TheTVDB and TMDB. Version 3. See docs/schema-3.md.",
+  "type": "object",
+  "required": ["version", "generated_at", "sources", "attribution", "anime", "entries", "tvdb"],
+  "properties": {
+    "version": { "const": 3 },
+    "generated_at": { "type": "string", "format": "date-time" },
+    "sources": { "$ref": "#/$defs/sources" },
+    "attribution": { "$ref": "#/$defs/attribution" },
+    "anime": { "type": "array", "items": { "$ref": "#/$defs/anime" } },
+    "entries": { "type": "array", "items": { "$ref": "#/$defs/entry" } },
+    "tvdb": { "type": "array", "items": { "$ref": "#/$defs/series" } }
+  },
+  "$defs": {
+    "id": { "type": "integer", "minimum": 1 },
+    "number": { "type": "integer", "minimum": 1, "maximum": 1048576 },
+    "count": { "type": "integer", "minimum": 0, "maximum": 1048576 },
+    "ids": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "$ref": "#/$defs/id" } },
+    "type": { "enum": ["TV", "MOVIE", "OVA", "ONA", "SPECIAL", "UNKNOWN"] },
+    "kind": { "enum": ["regular", "special", "credit", "promotion", "parody", "other"] },
+    "share": { "enum": ["part", "repeat"] },
+    "episode_ids": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/id" } },
+    "sources": {
+      "type": "object",
+      "required": ["mapping", "anidb"],
+      "propertyNames": { "not": { "enum": ["anime_offline_database", "anime_lists", "anidb_mirror", "overlay"] } },
+      "properties": {
+        "mapping": {
+          "type": "object",
+          "required": ["revision"],
+          "properties": { "revision": { "type": "string", "minLength": 1, "maxLength": 100 } }
+        },
+        "anidb": {
+          "type": "object",
+          "required": ["titles_dump"],
+          "properties": { "titles_dump": { "type": "string", "format": "date" } }
+        }
+      }
+    },
+    "attribution": {
+      "type": "object",
+      "required": ["license", "license_url", "contents_license", "contents_license_url", "notice"],
+      "properties": {
+        "license": { "const": "ODbL-1.0" }, "license_url": { "type": "string" },
+        "contents_license": { "const": "DbCL-1.0" }, "contents_license_url": { "type": "string" },
+        "notice": { "type": "string" }
+      }
+    },
+    "anime": {
+      "type": "object",
+      "required": ["anidb_id"],
+      "minProperties": 2,
+      "properties": {
+        "anidb_id": { "$ref": "#/$defs/id" },
+        "type": { "$ref": "#/$defs/type" },
+        "tvdb_id": { "$ref": "#/$defs/id" },
+        "tmdb_tv_id": { "$ref": "#/$defs/id" },
+        "mal_ids": { "$ref": "#/$defs/ids" },
+        "last": {
+          "type": "object", "minProperties": 1,
+          "properties": {
+            "regular": { "$ref": "#/$defs/number" }, "special": { "$ref": "#/$defs/number" },
+            "credit": { "$ref": "#/$defs/number" }, "promotion": { "$ref": "#/$defs/number" },
+            "parody": { "$ref": "#/$defs/number" }, "other": { "$ref": "#/$defs/number" }
+          }
+        },
+        "episodes_listed": { "const": true },
+        "episodes": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/run" } }
+      },
+      "dependentSchemas": { "episodes": { "anyOf": [{ "required": ["last"] }, { "required": ["episodes_listed"] }] } }
+    },
+    "run": {
+      "type": "object",
+      "required": ["kind", "start", "end"],
+      "properties": {
+        "kind": { "$ref": "#/$defs/kind" },
+        "start": { "$ref": "#/$defs/number" },
+        "end": { "$ref": "#/$defs/number" },
+        "anidb_episode_ids": { "$ref": "#/$defs/episode_ids" },
+        "tvdb": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/target" } },
+        "tvdb_order_only": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/order_only" } },
+        "tmdb_tv": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/tmdb_target" } },
+        "tmdb_movies": { "$ref": "#/$defs/ids" },
+        "tmdb_movies_share": { "$ref": "#/$defs/share" }
+      },
+      "dependentRequired": { "tmdb_movies_share": ["tmdb_movies"] }
+    },
+    "target": {
+      "type": "object",
+      "required": ["season", "episode"],
+      "properties": {
+        "series": { "$ref": "#/$defs/id" },
+        "season": { "$ref": "#/$defs/count" },
+        "episode": { "$ref": "#/$defs/number" },
+        "episode_ids": { "$ref": "#/$defs/episode_ids" },
+        "default": { "const": true },
+        "share": { "$ref": "#/$defs/share" }
+      }
+    },
+    "tmdb_target": {
+      "type": "object",
+      "required": ["season", "episode", "episode_ids"],
+      "properties": {
+        "show": { "$ref": "#/$defs/id" },
+        "season": { "$ref": "#/$defs/count" },
+        "episode": { "$ref": "#/$defs/number" },
+        "episode_ids": { "$ref": "#/$defs/episode_ids" },
+        "share": { "$ref": "#/$defs/share" }
+      }
+    },
+    "order_only": {
+      "type": "object",
+      "required": ["episode_ids"],
+      "properties": { "series": { "$ref": "#/$defs/id" }, "episode_ids": { "$ref": "#/$defs/episode_ids" } }
+    },
+    "entry": {
+      "type": "object",
+      "required": ["anilist_id"],
+      "properties": {
+        "anilist_id": { "$ref": "#/$defs/id" },
+        "type": { "$ref": "#/$defs/type" },
+        "ids": {
+          "type": "object", "minProperties": 1,
+          "properties": { "anidb": { "$ref": "#/$defs/ids" }, "mal": { "$ref": "#/$defs/ids" } }
+        },
+        "parts": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/part" } }
+      }
+    },
+    "part": {
+      "type": "object",
+      "required": ["anidb_id", "kind"],
+      "properties": {
+        "anidb_id": { "$ref": "#/$defs/id" },
+        "kind": { "$ref": "#/$defs/kind" },
+        "start": { "$ref": "#/$defs/number" },
+        "end": { "$ref": "#/$defs/number" },
+        "combined": { "const": true }
+      },
+      "dependentRequired": { "start": ["end"], "end": ["start"] }
+    },
+    "series": {
+      "type": "object",
+      "required": ["series"],
+      "properties": {
+        "series": { "$ref": "#/$defs/id" },
+        "dead": { "const": true },
+        "merged_into": { "$ref": "#/$defs/id" },
+        "orders_incomplete": { "const": true },
+        "orders": {
+          "type": "array", "minItems": 1,
+          "prefixItems": [{ "properties": { "type": { "const": "official" } } }],
+          "contains": { "properties": { "type": { "const": "official" } } }, "maxContains": 1
+        }
+      },
+      "oneOf": [
+        { "required": ["orders"], "properties": { "dead": false, "merged_into": false, "orders": { "items": { "$ref": "#/$defs/order" } } } },
+        { "required": ["dead"], "properties": { "orders": false, "orders_incomplete": false } }
+      ]
+    },
+    "order": {
+      "type": "object",
+      "required": ["type", "id"],
+      "properties": {
+        "type": { "type": "string", "minLength": 1, "not": { "const": "absolute" } },
+        "id": { "$ref": "#/$defs/id" },
+        "name": { "type": "string", "minLength": 1 },
+        "alternate_name": { "type": "string", "minLength": 1 },
+        "records": { "enum": ["aired", "own", "mixed"] },
+        "seasons": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/order_season" } },
+        "episodes": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/order_run" } }
+      },
+      "if": { "properties": { "type": { "const": "official" } } },
+      "then": { "properties": { "records": false } },
+      "else": { "dependentRequired": { "episodes": ["records"], "records": ["episodes"] } }
+    },
+    "order_season": {
+      "type": "object",
+      "required": ["season", "episodes"],
+      "properties": {
+        "season": { "$ref": "#/$defs/count" },
+        "ids": { "$ref": "#/$defs/ids" },
+        "episodes": { "$ref": "#/$defs/count" }
+      },
+      "anyOf": [{ "required": ["ids"] }, { "properties": { "episodes": { "minimum": 1 } } }]
+    },
+    "order_run": {
+      "type": "object",
+      "required": ["season", "episode", "episode_ids"],
+      "properties": {
+        "season": { "$ref": "#/$defs/count" },
+        "episode": { "$ref": "#/$defs/number" },
+        "episode_ids": { "$ref": "#/$defs/episode_ids" }
+      }
+    }
+  }
+}

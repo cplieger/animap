@@ -200,7 +200,12 @@ write_notes() {
     printf 'This release changes the file to a new shape of format version 2, described in [docs/schema.md](https://github.com/%s/blob/main/docs/schema.md). Entries without an AniList id were removed by the change.\n\n' "$REPO"
   fi
   if [ "$(jq -r '.version_changed // false' "$1")" = true ]; then
-    printf 'This release changes the file to version %s of the format, described in [docs/schema.md](https://github.com/%s/blob/main/docs/schema.md). A program that reads the file needs a reader that knows this version.\n\n' "$(jq -r .version "$1")" "$REPO"
+    wn_version=$(jq -r .version "$1")
+    wn_page=docs/schema.md
+    if [ "$wn_version" != 2 ]; then
+      wn_page=docs/schema-${wn_version}.md
+    fi
+    printf 'This release changes the file to version %s of the format, described in [%s](https://github.com/%s/blob/main/%s). A program that reads the file needs a reader that knows this version.\n\n' "$wn_version" "$wn_page" "$REPO" "$wn_page"
   fi
   jq -r '.notice, ""' "$1"
   cat <<EOF

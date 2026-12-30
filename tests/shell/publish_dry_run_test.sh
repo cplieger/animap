@@ -230,6 +230,26 @@ publish "${dry[@]}"
   && ok "the first release after an earlier-shape one announces the shape change once" \
   || no "earlier-shape previous" "out=$_out"
 
+# changed_to writes verify's verdict on an export that changes the version to
+# TO, with PLACES episodes on TMDB TV.
+changed_to() {
+  verdict comparable true
+  jq --argjson to "$TO" --argjson places "$PLACES" '.version = $to | .version_changed = true | .census.episodes_on_tmdb_tv = $places' \
+    "$STUB_DIR/verdict.json" >"$WORK/changed.json" && mv "$WORK/changed.json" "$STUB_DIR/verdict.json"
+}
+TO=3 PLACES=140888
+BEFORE_PUBLISH=changed_to publish "${dry[@]}"
+[ "$_rc" -eq 0 ] && [[ "$_out" == *"This release changes the file to version 3 of the format, described in [docs/schema-3.md](https://github.com/cplieger/animap/blob/main/docs/schema-3.md)."* ]] \
+  && [[ "$_out" == *"TVDB episode ids: 142000. AniDB episodes on TMDB TV: 140888."* ]] \
+  && ok "the notes of the first version 3 release lead to that version's page and count the episodes on TMDB TV" \
+  || no "change to version 3" "rc=$_rc out=$_out err=$_err"
+TO=2 PLACES=0
+BEFORE_PUBLISH=changed_to publish "${dry[@]}"
+[ "$_rc" -eq 0 ] && [[ "$_out" == *"version 2 of the format, described in [docs/schema.md](https://github.com/cplieger/animap/blob/main/docs/schema.md)."* ]] \
+  && [[ "$_out" != *"TMDB TV"* ]] \
+  && ok "the notes of a way back lead to version 2's page and leave the count out" \
+  || no "change back to version 2" "rc=$_rc out=$_out err=$_err"
+
 for gone in animap.json animap.json.sha256; do
   lost() { rm "$STUB_DIR/previous/$gone"; }
   BEFORE_PUBLISH=lost publish "${dry[@]}"

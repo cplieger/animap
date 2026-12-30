@@ -164,8 +164,9 @@ func runVerify(args []string, stdout io.Writer, log *slog.Logger, now time.Time)
 }
 
 // compare records in v the latest release at prevPath and checks v's
-// version, unless the export is approved, and its census against it, the
-// census against the floors when there is none to compare.
+// version, unless the export is approved, and its census against it: against
+// the floors when there is none to compare, and for the count only version 3
+// states, when the latest release is of version 2.
 func compare(prevPath string, acceptShrink bool, ok approval, v *verdict) error {
 	prev, err := readPrevious(prevPath, v)
 	if err != nil {
