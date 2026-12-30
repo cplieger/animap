@@ -213,14 +213,22 @@ STUB_GO_FAILS="$mismatch" publish "${dry[@]}"
   || no "checksum mismatch" "rc=$_rc log=$_log err=$_err"
 
 # --- 6. the comparison with the latest release ---------------------------------
+# The workflow attests a file only where its dry run says it would release one.
 unchanged() { verdict comparable false; }
+previous_release() { verdict comparable true; }
+for case in "unchanged:" "previous_release:changed=true"; do
+  : >"$WORK/output"
+  BEFORE_PUBLISH=${case%%:*} publish "${dry[@]}" GITHUB_OUTPUT="$WORK/output"
+  [ "$_rc" -eq 0 ] && [ "$(cat "$WORK/output")" = "${case#*:}" ] \
+    && ok "a dry run of an export ${case%%:*} writes '${case#*:}' for the workflow" \
+    || no "dry run output, ${case%%:*}" "rc=$_rc output=$(cat "$WORK/output") err=$_err"
+done
 BEFORE_PUBLISH=unchanged publish "${dry[@]}"
 [ "$_rc" -eq 0 ] && [[ "$_out" == *"publish: content hash $HASH equals the latest release's, nothing to publish"* ]] \
   && ! logged '/git/ref/tags/' && [[ "$_out" != *"DRY RUN"* ]] \
   && ok "an export equal to the latest release publishes nothing and looks up no tag" \
   || no "unchanged" "rc=$_rc out=$_out log=$_log"
 
-previous_release() { verdict comparable true; }
 BEFORE_PUBLISH=previous_release publish "${dry[@]}"
 [ "$_rc" -eq 0 ] && [[ "$_out" != *"new shape"* ]] && [[ "$_out" == *"publish: DRY RUN"* ]] \
   && ok "a release after a comparable one does not announce the shape change" \

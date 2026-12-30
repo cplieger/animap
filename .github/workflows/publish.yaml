@@ -57,11 +57,17 @@ jobs:
     permissions:
       contents: write # gh release create
       actions: write # keepalive below
+      id-token: write # the attestation
+      attestations: write
+    env:
+      ACCEPT_SHRINK: ${{ inputs.accept_shrink == true }}
+      ACCEPT_STALE: ${{ inputs.accept_stale == true }}
+      REASON: ${{ inputs.reason }}
+      APPROVED_SHA256: ${{ inputs.approved_sha256 }}
     steps:
       - name: Check the dispatch inputs
         env:
           OVERRIDE: ${{ inputs.accept_shrink == true || inputs.accept_stale == true }}
-          REASON: ${{ inputs.reason }}
         run: |
           if [ "$OVERRIDE" = true ] && [ -z "$(printf '%s' "$REASON" | tr -d '[:space:]')" ]; then
             echo "::error::accept_shrink and accept_stale need a reason"
@@ -87,14 +93,24 @@ jobs:
           ANIMAP_EXPORT_TOKEN: ${{ secrets.ANIMAP_EXPORT_TOKEN }}
           EXPORT_TAG: ${{ inputs.export_tag }}
         run: bash scripts/publish.sh download "$RUNNER_TEMP/export"
-      - name: Verify and publish
+      - name: Verify
+        id: verify
         env:
           GH_TOKEN: ${{ github.token }}
-          ACCEPT_SHRINK: ${{ inputs.accept_shrink == true }}
-          ACCEPT_STALE: ${{ inputs.accept_stale == true }}
-          REASON: ${{ inputs.reason }}
-          APPROVED_SHA256: ${{ inputs.approved_sha256 }}
-          DRY_RUN: ${{ inputs.dry_run == true && '1' || '0' }}
+          DRY_RUN: "1"
+        run: bash scripts/publish.sh release "$RUNNER_TEMP/export"
+      # Before the release, so none is ever without it: a later run finds the released file unchanged
+      # and does not come back to it. An attestation of a file that is never released does no harm.
+      - name: Attest that this workflow made the file
+        if: steps.verify.outputs.changed == 'true' && inputs.dry_run != true
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/export/animap.json
+      - name: Publish
+        if: inputs.dry_run != true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DRY_RUN: "0"
         run: bash scripts/publish.sh release "$RUNNER_TEMP/export"
 
   # Answers the reports of wrong matches the export has checked. A job of its

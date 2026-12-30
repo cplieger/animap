@@ -21,6 +21,7 @@
 #     version of the format than the latest release
 #   DRY_RUN=1  stop before releasing; unset or empty is 0, and
 #     any value but 0 or 1 is read as 1
+#   GITHUB_OUTPUT  the file a dry run that would release adds changed=true to
 #   GITHUB_SHA  the commit to tag; a dry run defaults to HEAD
 set -euo pipefail
 
@@ -208,6 +209,7 @@ Verify the download:
 
 \`\`\`sh
 sha256sum -c animap.json.sha256
+gh attestation verify animap.json --repo ${REPO}
 \`\`\`
 EOF
 }
@@ -280,6 +282,7 @@ release() {
   check_tag "$TAG"
   write_notes "$WORK/stats.json" >"$WORK/notes.md"
   if [ "$DRY_RUN" = 1 ]; then
+    [ -z "${GITHUB_OUTPUT:-}" ] || echo "changed=true" >>"$GITHUB_OUTPUT"
     echo "publish: DRY RUN, would release ${TAG} at ${SHA}; artifact at ./animap.json; the notes:"
     cat "$WORK/notes.md"
     exit 0
