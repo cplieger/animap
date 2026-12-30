@@ -1032,6 +1032,8 @@ func (w *walker) tmdbTargets(what string, dst *[]TMDBTarget) error {
 				return true, w.number(at+".episode", &t.Episode, 1)
 			case keyEpisodeIDs:
 				return true, w.episodeIDs(at+".episode_ids", &t.EpisodeIDs)
+			case "share":
+				return true, w.share(at+".share", &t.Share)
 			}
 			return false, nil
 		})

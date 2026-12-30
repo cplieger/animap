@@ -2,9 +2,16 @@
 
 Each section below is one change that needs an edit in your code, newest first. To see the steps between the version you pin and the one you move to, run `git diff mapread/<old tag>..mapread/<new tag> -- mapread/docs/migrating.md` in a clone of this repository, for example `git diff mapread/v0.3.4-dev.1..mapread/v0.4.0-dev.3 -- mapread/docs/migrating.md`.
 
+## Version 3 marks parts and repeats on TMDB too
+
+`TMDBPlacement` and `TMDBTarget` have the mark `Share`, and `AtTMDBTV` and `AtTMDBTVEpisodeID` answer with it in `Landing`. `mapread/v0.7.0-dev.2` reads a file with the mark and leaves it out.
+
+1. If your program looks for the whole file of a TMDB TV episode, leave out a `Landing` or `TMDBPlacement` whose `Share` is `SharePart`, as you do on TheTVDB.
+2. Write `TMDBPlacement` and `TMDBTarget` literals with field names.
+
 ## Version 3 marks parts and repeats
 
-Several AniDB episodes can be one TheTVDB episode or one film: five short episodes shown in one broadcast, or a film AniDB lists in three parts. A version 3 file marks each of them `part`, and one that is a repeat of an episode `repeat`. `Placement` and `Landing` have the mark in `Share`, and `Episode` in `TMDBMoviesShare` for its films. Version 2, TMDB TV and `tvdb_order_only` have no mark, so an empty one says nothing there. The lookups answer with a marked episode as with any other.
+Several AniDB episodes can be one TheTVDB episode or one film: five short episodes shown in one broadcast, or a film AniDB lists in three parts. A version 3 file marks each of them `part`, and one that is a repeat of an episode `repeat`. `Placement` and `Landing` have the mark in `Share`, and `Episode` in `TMDBMoviesShare` for its films. Version 2 and `tvdb_order_only` have no mark, so an empty one says nothing there. The lookups answer with a marked episode as with any other.
 
 1. Leave out a `Landing` or `Placement` whose `Share`, and for its films an `Episode` whose `TMDBMoviesShare`, is `SharePart` where your program looks for the whole file of a TheTVDB episode or a film. Decide for yourself about `ShareRepeat`: it can be a complete file of the same content.
 2. Write `Target`, `Run`, `Placement`, `Landing` and `Episode` literals with field names, since those types gained a field, for version 2 too.

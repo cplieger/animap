@@ -58,7 +58,7 @@ func TestEpisodeTMDBTV(t *testing.T) {
 		name string
 		ref  Ref
 	}{
-		{&TMDBStatement{Placements: []TMDBPlacement{{TMDBEpisode{800, 1, 1}, 50001}}, State: Lands}, "a run's target", Ref{AniDB: 100, Kind: Regular, Number: 1}},
+		{&TMDBStatement{Placements: []TMDBPlacement{{TMDBEpisode: TMDBEpisode{800, 1, 1}, ID: 50001}}, State: Lands}, "a run's target", Ref{AniDB: 100, Kind: Regular, Number: 1}},
 		{&TMDBStatement{State: Nowhere}, "tmdb_tv []", Ref{AniDB: 100, Kind: Special, Number: 1}},
 		{&TMDBStatement{State: Unstated}, "no tmdb_tv on a row with tmdb_tv_id", Ref{AniDB: 100, Kind: Special, Number: 2}},
 		{&TMDBStatement{State: Unstated}, "no tmdb_tv on a row with no tmdb_tv_id", Ref{AniDB: 200, Kind: Regular, Number: 1}},
@@ -270,6 +270,7 @@ func TestShare(t *testing.T) {
 	body := strings.NewReplacer(
 		ex3Run200, `{"kind":"regular","start":1,"end":1,"tvdb":[{"series":500,"season":1,"episode":1,"episode_ids":[9001],"share":"repeat"}],"tmdb_movies":[30],"tmdb_movies_share":"part"}`,
 		`"tvdb":[{"season":0,"episode":2,"default":true}]`, `"tvdb":[{"season":0,"episode":2,"default":true,"share":"part"}]`,
+		ex3TMDB2, `"tmdb_tv":[{"season":1,"episode":2,"episode_ids":[50002],"share":"repeat"}]`,
 	).Replace(good)
 	doc, err := Decode(strings.NewReader(body), DefaultLimits())
 	if err != nil {
@@ -283,7 +284,9 @@ func TestShare(t *testing.T) {
 	repeat.Share, special.Share = ShareRepeat, SharePart
 	film := landing(200, Regular, 1, 0, false)
 	film.Share = SharePart
-	whole := landing(100, Regular, 1, 1001, false)
+	whole, again := landing(100, Regular, 1, 1001, false), landing(100, Regular, 2, 1002, false)
+	again.Share = ShareRepeat
+	onTMDB, _ := x.Episode(Ref{AniDB: 100, Kind: Regular, Number: 2})
 	ep, _ := x.Episode(Ref{AniDB: 200, Kind: Regular, Number: 1})
 	other, _ := x.Episode(Ref{AniDB: 100, Kind: Regular, Number: 1})
 	for _, tc := range []struct {
@@ -296,6 +299,11 @@ func TestShare(t *testing.T) {
 		{"AtTVDB of a part by default", x.AtTVDB(TVDBEpisode{500, 0, 2}), []Landing{special}},
 		{"AtOrderSlot of the same record", x.AtOrderSlot("dvd", TVDBEpisode{500, 1, 1}), []OrderLanding{{whole, 9001}, {repeat, 9001}}},
 		{"AtTMDBMovie of a film in parts", x.AtTMDBMovie(30), []Landing{film}},
+		{"AtTMDBTV of a whole", x.AtTMDBTV(TMDBEpisode{800, 1, 1}), []Landing{whole}},
+		{"AtTMDBTV of a repeat", x.AtTMDBTV(TMDBEpisode{800, 1, 2}), []Landing{again}},
+		{"AtTMDBTVEpisodeID of the same", x.AtTMDBTVEpisodeID(50002), []Landing{again}},
+		{"Episode's TMDB placement", onTMDB.TMDBTV.Placements, []TMDBPlacement{{TMDBEpisode: TMDBEpisode{800, 1, 2}, ID: 50002, Share: ShareRepeat}}},
+		{"Episode's share on TheTVDB beside it", onTMDB.TVDB.Placements[0].Share, Share("")},
 		{"Episode's placement", ep.TVDB.Placements, []Placement{{TVDBEpisode: TVDBEpisode{500, 1, 1}, ID: 9001, Share: ShareRepeat}}},
 		{"Episode's share of its movie", ep.TMDBMoviesShare, SharePart},
 		{"Episode's share of a whole", []Share{other.TVDB.Placements[0].Share, other.TMDBMoviesShare}, []Share{"", ""}},

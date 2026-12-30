@@ -30,10 +30,12 @@ type TVDBEpisode struct{ Series, Season, Episode int }
 type TMDBEpisode struct{ Show, Season, Episode int }
 
 // TMDBPlacement is a TMDB TV episode an AniDB episode is, as an Index
-// answers it: its show resolved, never 0, and ID its TMDB episode id.
+// answers it: its show resolved, never 0, ID its TMDB episode id, and Share
+// how much of it the episode is.
 type TMDBPlacement struct {
 	TMDBEpisode
-	ID int
+	Share Share
+	ID    int
 }
 
 // OrderSlot is a slot of a TVDB episode order.
@@ -70,7 +72,7 @@ type AniDBEpisode struct {
 // Landing is an AniDB episode found on a TVDB or TMDB TV episode, a TVDB
 // record or a TMDB movie. Default marks a TVDB placement that rests only
 // on a default; OrderOnly one found through a record only a non-official
-// order places; and Share how much of the TVDB episode or movie it is.
+// order places; and Share how much of the episode or movie it is.
 type Landing struct {
 	AniDBEpisode
 	Share     Share
@@ -424,7 +426,7 @@ func tmdbStatement(a *Anime, r *Run, n int) *TMDBStatement {
 	off := n - r.Start
 	s := &TMDBStatement{State: Lands, Placements: make([]TMDBPlacement, 0, len(*r.TMDBTV))}
 	for _, t := range *r.TMDBTV {
-		s.Placements = append(s.Placements, TMDBPlacement{TMDBEpisode{t.on(a.TMDBTVID), t.Season, t.Episode + off}, t.EpisodeIDs[off]})
+		s.Placements = append(s.Placements, TMDBPlacement{TMDBEpisode{t.on(a.TMDBTVID), t.Season, t.Episode + off}, t.Share, t.EpisodeIDs[off]})
 	}
 	return s
 }
@@ -759,7 +761,7 @@ type located interface {
 func (t Target) byDefault() bool   { return t.Default }
 func (t Target) share() Share      { return t.Share }
 func (TMDBTarget) byDefault() bool { return false }
-func (TMDBTarget) share() Share    { return "" }
+func (t TMDBTarget) share() Share  { return t.Share }
 
 // landingsAt is every episode of rows' runs whose targets, which list
 // gives with their row's id, land on slot at of on, sorted as AtTVDB.

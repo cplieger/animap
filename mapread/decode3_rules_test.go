@@ -203,6 +203,7 @@ func TestDecodeVersion3Refuses(t *testing.T) {
 
 		{"17: a share of another word", ex3TVDB1, `"tvdb":[{"season":1,"episode":1,"episode_ids":[9001],"share":"half"}]`, ErrInvalid, "episodes[0].tvdb[0].share is not part or repeat"},
 		{"17: an empty share", ex3TVDB1, `"tvdb":[{"season":1,"episode":1,"episode_ids":[9001],"share":""}]`, ErrInvalid, "episodes[0].tvdb[0].share is not part or repeat"},
+		{"17: a share of a TMDB TV episode of another word", ex3TMDB1, `"tmdb_tv":[{"season":1,"episode":1,"episode_ids":[50001],"share":"whole"}]`, ErrInvalid, "episodes[0].tmdb_tv[0].share is not part or repeat"},
 		{"17: a share of a movie of another word", ex3TMDB1, `"tmdb_movies":[30],"tmdb_movies_share":"whole"`, ErrInvalid, "episodes[0].tmdb_movies_share is not part or repeat"},
 		{"17: a share of a movie and no movie", ex3TMDB1, `"tmdb_movies_share":"part"`, ErrInvalid, "episodes[0] has tmdb_movies_share and no tmdb_movies"},
 		{"15: a record not in the official order", ex3TVDB1, `"tvdb":[{"season":1,"episode":1,"episode_ids":[9101]}]`, ErrInvalid, "episodes[0].tvdb[0]: record 9101 is not in series 500's official order"},
@@ -393,7 +394,7 @@ func TestDecodeVersion3Accepts(t *testing.T) {
 			old:  ex3Run200, new: `{"kind":"regular","start":1,"end":1,"tvdb":[],"tmdb_tv":[{"show":900,"season":1,"episode":1,"episode_ids":[60001]}]}`,
 			check: func(t *testing.T, x *Index) {
 				ep, _ := x.Episode(Ref{AniDB: 200, Kind: Regular, Number: 1})
-				want := &TMDBStatement{Placements: []TMDBPlacement{{TMDBEpisode{900, 1, 1}, 60001}}, State: Lands}
+				want := &TMDBStatement{Placements: []TMDBPlacement{{TMDBEpisode: TMDBEpisode{900, 1, 1}, ID: 60001}}, State: Lands}
 				if !reflect.DeepEqual(ep.TMDBTV, want) || ep.TVDB.State != Nowhere {
 					t.Errorf("Episode(AniDB 200 regular 1) = TMDB TV %+v, TVDB %+v", ep.TMDBTV, ep.TVDB)
 				}

@@ -222,13 +222,14 @@ type Target struct {
 	Share      Share `json:"share,omitempty"`
 }
 
-// Share says how much of a TVDB episode or a movie an AniDB episode placed
-// on it is. On a version 3 TVDB placement or movie "" is the whole. Version
-// 2, TMDB TV and order-only records have no mark, so there "" says nothing.
+// Share says how much of a TVDB episode, a TMDB TV episode or a movie an
+// AniDB episode placed on it is. On a version 3 placement or movie "" is the
+// whole. Version 2 and order-only records have no mark, so there "" says
+// nothing.
 type Share string
 
 // The shares version 3 marks: one of several AniDB episodes that together
-// are the TVDB episode or movie, and a repeat of it, such as a rebroadcast.
+// are the episode or movie, and a repeat of it, such as a rebroadcast.
 const (
 	SharePart   Share = "part"
 	ShareRepeat Share = "repeat"
@@ -271,12 +272,14 @@ func (o OrderOnly) on(row int) int { return ownID(o.Series).or(row) }
 // TMDBTarget is a TMDB TV episode in TMDB's default order as a row writes
 // it. Show is the TMDB TV show it is on when that is not the row's
 // TMDBTVID, 0 for the row's. EpisodeIDs[i] is the TMDB episode id of
-// Episode+i, where the run's episode Start+i is.
+// Episode+i, where the run's episode Start+i is, and Share marks one the
+// episodes are only a part or a repeat of.
 type TMDBTarget struct {
 	Show       int   `json:"show,omitempty"`
 	Season     int   `json:"season"`
 	Episode    int   `json:"episode"`
 	EpisodeIDs []int `json:"episode_ids"`
+	Share      Share `json:"share,omitempty"`
 }
 
 // on is the show t is on, for a target of a row on show row.
@@ -346,7 +349,7 @@ type OrderRun struct {
 // both or neither; tvdb and tmdb_tv each absent in both or in both with
 // as many targets, each of next's starting just past where r's at its
 // index ends (TVDB: same series, season, Default, Share, ids in both or neither;
-// TMDB TV: same show, season); as many order-only objects, on the series
+// TMDB TV: same show, season, Share); as many order-only objects, on the series
 // of r's at their index; equal TMDBMovies and share.
 func (r *Run) ExtendedBy(next *Run) bool {
 	if r.Kind != next.Kind || r.End != next.Start-1 || (r.AniDBEpisodeIDs == nil) != (next.AniDBEpisodeIDs == nil) ||
@@ -355,7 +358,7 @@ func (r *Run) ExtendedBy(next *Run) bool {
 	}
 	step := next.Start - r.Start
 	return slices.EqualFunc(r.targets(), next.targets(), func(a, b Target) bool { return a.extendedBy(b, step) }) && slices.EqualFunc(r.tmdbTargets(), next.tmdbTargets(), func(a, b TMDBTarget) bool {
-		return a.Show == b.Show && a.Season == b.Season && a.Episode+step == b.Episode
+		return a.Show == b.Show && a.Season == b.Season && a.Share == b.Share && a.Episode+step == b.Episode
 	}) && slices.EqualFunc(r.TVDBOrderOnly, next.TVDBOrderOnly, func(a, b OrderOnly) bool { return a.Series == b.Series }) &&
 		slices.Equal(r.TMDBMovies, next.TMDBMovies) && r.TMDBMoviesShare == next.TMDBMoviesShare
 }

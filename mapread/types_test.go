@@ -123,6 +123,7 @@ func TestRunExtendedByVersion3(t *testing.T) {
 		{"a target with no ids at the next slot", next(targets(at(1, 2)), tmdb(onShow(0, 1, 2, 50002)), only(0, 9102)), false},
 		{"a TMDB target on another show", next(targets(record(2, 9002)), tmdb(onShow(801, 1, 2, 50002)), only(0, 9102)), false},
 		{"a TMDB target on another season", next(targets(record(2, 9002)), tmdb(onShow(0, 2, 2, 50002)), only(0, 9102)), false},
+		{"a TMDB target of another share", next(targets(record(2, 9002)), tmdb(TMDBTarget{Season: 1, Episode: 2, EpisodeIDs: []int{50002}, Share: SharePart}), only(0, 9102)), false},
 		{"a TMDB target not one on", next(targets(record(2, 9002)), tmdb(onShow(0, 1, 3, 50002)), only(0, 9102)), false},
 		{"tmdb_tv []", next(targets(record(2, 9002)), tmdb(), only(0, 9102)), false},
 		{"no tmdb_tv", next(targets(record(2, 9002)), nil, only(0, 9102)), false},
