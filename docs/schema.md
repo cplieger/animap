@@ -1,6 +1,6 @@
 # animap.json schema
 
-`animap.json` is one minified UTF-8 JSON document. This page describes version 2. A machine-readable copy is [animap.schema.json](animap.schema.json), a JSON Schema (draft 2020-12). The Go module [mapread](../mapread/README.md) reads and checks the file, verifies a download and answers the lookups below.
+`animap.json` is one minified UTF-8 JSON document. This page describes version 2. [Version 3](schema-3.md) has a page of its own. A machine-readable copy is [animap.schema.json](animap.schema.json), a JSON Schema (draft 2020-12). The Go module [mapread](../mapread/README.md) reads and checks the file, verifies a download and answers the lookups below.
 
 The file holds two tables. `anime` has one row per AniDB anime: its TheTVDB series, its MyAnimeList ids, the episodes AniDB lists with their AniDB episode ids, where each episode lands on TheTVDB and which TMDB movie it is. `entries` has one row per AniList id: its AniDB and MyAnimeList ids, and which AniDB episodes it is.
 

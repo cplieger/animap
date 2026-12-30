@@ -24,9 +24,35 @@ import (
 // goldens are the documents the oracle mutates: mapread's own fixtures.
 var goldens = []string{"../../mapread/testdata/mini.json", "../../mapread/testdata/place.json", "../../mapread/testdata/series.json"}
 
-// schemaRule is one rule docs/schema.md lists as beyond the JSON Schema:
-// refused names the decoder's refusal of it, and each edit of goldens[0]
-// (old to new, once) gives a schema-valid document that keeps the rule or
+// format is one version of the document: its page and JSON Schema in docs/,
+// the fixtures the oracle mutates, and the rules the page lists beyond the
+// schema, the line starting with intro before them. refusals are every rule a
+// document of that version can break.
+type format struct {
+	page, schema, intro string
+	goldens             []string
+	rules, refusals     []schemaRule
+}
+
+var version2 = format{
+	page: "schema.md", schema: "animap.schema.json", intro: "- The JSON Schema cannot state these rules, ",
+	goldens: goldens, rules: schemaRules, refusals: schemaRules,
+}
+
+// formatOf is the version whose schema judges data: version 3's for a document that says it is.
+func formatOf(data []byte) *format {
+	var doc struct {
+		Version json.RawMessage `json:"version"`
+	}
+	if _ = json.Unmarshal(data, &doc); string(doc.Version) == "3" {
+		return &version3
+	}
+	return &version2
+}
+
+// schemaRule is one rule a page lists as beyond the JSON Schema: refused
+// names the decoder's refusal of it, and each edit of the version's first
+// golden (old to new, once) gives a schema-valid document that keeps the rule or
 // breaks it.
 type schemaRule struct {
 	refused  *regexp.Regexp
@@ -208,24 +234,24 @@ func readerLimit(err error) bool {
 	return errors.Is(err, mapread.ErrTooLarge) || strings.Contains(err.Error(), "outside this platform's int")
 }
 
-func compileSchema(t testing.TB) *jsonschema.Schema {
+func compileSchema(t testing.TB, f *format) *jsonschema.Schema {
 	t.Helper()
-	f, err := os.Open("../../docs/animap.schema.json")
+	body, err := os.Open("../../docs/" + f.schema)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = f.Close() }()
-	doc, err := jsonschema.UnmarshalJSON(f)
+	defer func() { _ = body.Close() }()
+	doc, err := jsonschema.UnmarshalJSON(body)
 	if err != nil {
 		t.Fatal(err)
 	}
 	c := jsonschema.NewCompiler()
 	c.DefaultDraft(jsonschema.Draft2020)
 	c.AssertFormat()
-	if err := c.AddResource("animap.schema.json", doc); err != nil {
+	if err := c.AddResource(f.schema, doc); err != nil {
 		t.Fatal(err)
 	}
-	sch, err := c.Compile("animap.schema.json")
+	sch, err := c.Compile(f.schema)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -236,7 +262,7 @@ func compileSchema(t testing.TB) *jsonschema.Schema {
 // names the outcome; problem is set when the two disagree beyond a listed
 // rule or a reader limit. A document that keeps every listed rule has no
 // rule to be refused for.
-func conformance(sch *jsonschema.Schema, data []byte, keeps bool) (class string, problem error) {
+func conformance(sch *jsonschema.Schema, rules []schemaRule, data []byte, keeps bool) (class string, problem error) {
 	_, derr := mapread.Decode(bytes.NewReader(data), mapread.DefaultLimits())
 	inst, perr := jsonschema.UnmarshalJSON(bytes.NewReader(data))
 	if perr != nil {
@@ -258,7 +284,7 @@ func conformance(sch *jsonschema.Schema, data []byte, keeps bool) (class string,
 	case readerLimit(derr):
 		return "a reader limit", nil
 	}
-	for _, r := range schemaRules {
+	for _, r := range rules {
 		if r.refused.MatchString(derr.Error()) {
 			return r.name, nil
 		}
@@ -266,21 +292,26 @@ func conformance(sch *jsonschema.Schema, data []byte, keeps bool) (class string,
 	return "", fmt.Errorf("refused a schema-valid document for no listed rule: %w", derr)
 }
 
-// The rules docs/schema.md lists beyond the JSON Schema are schemaRules,
-// one each, and each is beyond the schema: a document breaking it is
+// The rules a page lists beyond the JSON Schema are its version's, one each, and each is beyond the schema: a document breaking it is
 // schema-valid, and Decode refuses it for that rule.
 func TestRulesBeyondTheSchema(t *testing.T) {
+	for _, f := range []*format{&version2, &version3} {
+		t.Run(f.page, func(t *testing.T) { rulesBeyondTheSchema(t, f) })
+	}
+}
+
+func rulesBeyondTheSchema(t *testing.T, f *format) {
 	var listed []string
-	f, err := os.Open("../../docs/schema.md")
+	page, err := os.Open("../../docs/" + f.page)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = f.Close() }()
+	defer func() { _ = page.Close() }()
 	in := false
-	for sc := bufio.NewScanner(f); sc.Scan(); {
+	for sc := bufio.NewScanner(page); sc.Scan(); {
 		line := sc.Text()
 		switch {
-		case strings.HasPrefix(line, "- The JSON Schema cannot state these rules"):
+		case strings.HasPrefix(line, f.intro):
 			in = true
 		case in && strings.HasPrefix(line, "  - "):
 			listed = append(listed, strings.TrimPrefix(line, "  - "))
@@ -289,17 +320,17 @@ func TestRulesBeyondTheSchema(t *testing.T) {
 		}
 	}
 	var names []string
-	for _, r := range schemaRules {
+	for _, r := range f.rules {
 		names = append(names, r.name)
 	}
 	if !slices.Equal(listed, names) {
-		t.Errorf("docs/schema.md lists %q,\nthe rules here are %q", listed, names)
+		t.Errorf("docs/%s lists %q,\nthe rules here are %q", f.page, listed, names)
 	}
-	golden, err := os.ReadFile(goldens[0])
+	golden, err := os.ReadFile(f.goldens[0])
 	if err != nil {
 		t.Fatal(err)
 	}
-	sch := compileSchema(t)
+	sch := compileSchema(t, f)
 	edit := func(t *testing.T, e [2]string) []byte {
 		t.Helper()
 		if !bytes.Contains(golden, []byte(e[0])) {
@@ -307,10 +338,10 @@ func TestRulesBeyondTheSchema(t *testing.T) {
 		}
 		return bytes.Replace(golden, []byte(e[0]), []byte(e[1]), 1)
 	}
-	for _, r := range schemaRules {
+	for _, r := range f.rules {
 		t.Run(r.name, func(t *testing.T) {
 			for _, e := range r.accepted {
-				if class, problem := conformance(sch, edit(t, e), true); class != "accepted" || problem != nil {
+				if class, problem := conformance(sch, f.refusals, edit(t, e), true); class != "accepted" || problem != nil {
 					t.Errorf("kept by %s: %s, %v; want accepted", e[1], class, problem)
 				}
 			}
@@ -336,8 +367,7 @@ func TestRulesBeyondTheSchema(t *testing.T) {
 // accepted document is schema-valid, and a schema-valid one is accepted
 // unless it breaks a listed rule or a reader limit.
 func TestDecodeConformsToTheSchema(t *testing.T) {
-	sch := compileSchema(t)
-	for _, path := range goldens {
+	for _, path := range slices.Concat(version2.goldens, version3.goldens) {
 		t.Run(filepath.Base(path), func(t *testing.T) {
 			t.Parallel()
 			golden, err := os.ReadFile(path)
@@ -351,6 +381,8 @@ func TestDecodeConformsToTheSchema(t *testing.T) {
 			if got := root.encode(); !bytes.Equal(got, golden) {
 				t.Fatalf("Setup: %s does not re-encode as written", path)
 			}
+			f := formatOf(golden)
+			sch := compileSchema(t, f)
 			counts := map[string]int{}
 			var problems []string
 			mutate(root, "", "", func(where string, keeps bool) {
@@ -359,7 +391,7 @@ func TestDecodeConformsToTheSchema(t *testing.T) {
 					counts["documents keeping every rule"]++
 				}
 				doc := root.encode()
-				class, problem := conformance(sch, doc, keeps)
+				class, problem := conformance(sch, f.refusals, doc, keeps)
 				counts[class]++
 				if problem != nil && len(problems) < 20 {
 					problems = append(problems, fmt.Sprintf("%s: %v\n%.300s", where, problem, doc))

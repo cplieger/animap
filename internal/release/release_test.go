@@ -95,9 +95,9 @@ type jsonSchema struct {
 	Enum       []string                   `json:"enum"`
 }
 
-func readSchema(t *testing.T) jsonSchema {
+func readSchema(t *testing.T, name string) jsonSchema {
 	t.Helper()
-	body, err := os.ReadFile("../../docs/animap.schema.json")
+	body, err := os.ReadFile("../../docs/" + name)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,16 +127,29 @@ func (js jsonSchema) prop(t *testing.T, name string) jsonSchema {
 }
 
 // version3Members are, per level, the members only format version 3
-// defines. The schema describes the published format, version 2, so it
-// names none of them; mapread's types hold them for the version 3
-// documents it reads.
+// defines, which version 2's schema names none of.
 var version3Members = map[string][]string{"document": {"tvdb"}, "anime": {"tmdb_tv_id"}, "run": {"tmdb_tv", "tvdb_order_only", "tmdb_movies_share"}, "target": {"share"}}
 
-// The JSON Schema and mapread's types name the same members at every
-// level, the version 3 members aside; member names only, never the values
-// each member admits.
+// Each JSON Schema and mapread's types name the same members at every
+// level, the version 3 members aside in version 2's; member names only,
+// never the values each member admits.
 func TestJSONSchemaMatchesTheTypes(t *testing.T) {
-	js := readSchema(t)
+	matchesTheTypes(t, version2.schema, version3Members)
+	js := matchesTheTypes(t, version3.schema, nil)
+	for name, typ := range map[string]reflect.Type{
+		"tmdb_target": reflect.TypeFor[mapread.TMDBTarget](), "order_only": reflect.TypeFor[mapread.OrderOnly](),
+		"series": reflect.TypeFor[mapread.SeriesOrders](), "order": reflect.TypeFor[mapread.Order](),
+		"order_season": reflect.TypeFor[mapread.SeasonCount](), "order_run": reflect.TypeFor[mapread.OrderRun](),
+	} {
+		if got, want := slices.Sorted(maps.Keys(js.def(t, name).Properties)), tags(typ); !slices.Equal(got, want) {
+			t.Errorf("schema %s properties = %v, want %v", name, got, want)
+		}
+	}
+}
+
+func matchesTheTypes(t *testing.T, schema string, without map[string][]string) jsonSchema {
+	t.Helper()
+	js := readSchema(t, schema)
 	sources := js.def(t, "sources")
 	entry := js.def(t, "entry")
 	for name, tc := range map[string]struct {
@@ -157,11 +170,12 @@ func TestJSONSchemaMatchesTheTypes(t *testing.T) {
 		"part":            {js.def(t, "part"), reflect.TypeFor[mapread.Part]()},
 	} {
 		got := slices.Sorted(maps.Keys(tc.s.Properties))
-		want := slices.DeleteFunc(tags(tc.typ), func(member string) bool { return slices.Contains(version3Members[name], member) })
+		want := slices.DeleteFunc(tags(tc.typ), func(member string) bool { return slices.Contains(without[name], member) })
 		if !slices.Equal(got, want) {
-			t.Errorf("schema %s properties = %v, want %v", name, got, want)
+			t.Errorf("%s: %s properties = %v, want %v", schema, name, got, want)
 		}
 	}
+	return js
 }
 
 func tags(t reflect.Type) []string {
@@ -176,7 +190,13 @@ func tags(t reflect.Type) []string {
 // No object in the schema closes its members, so a member added within
 // version 2 validates against an older copy.
 func TestJSONSchemaIsOpenAtEveryLevel(t *testing.T) {
-	body, err := os.ReadFile("../../docs/animap.schema.json")
+	for _, name := range []string{version2.schema, version3.schema} {
+		t.Run(name, func(t *testing.T) { openAtEveryLevel(t, name) })
+	}
+}
+
+func openAtEveryLevel(t *testing.T, name string) {
+	body, err := os.ReadFile("../../docs/" + name)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -206,7 +226,13 @@ func TestJSONSchemaIsOpenAtEveryLevel(t *testing.T) {
 }
 
 func TestVocabulariesMatchTheJSONSchemaEnums(t *testing.T) {
-	js := readSchema(t)
+	for _, name := range []string{version2.schema, version3.schema} {
+		t.Run(name, func(t *testing.T) { vocabulariesMatch(t, readSchema(t, name)) })
+	}
+}
+
+func vocabulariesMatch(t *testing.T, js jsonSchema) {
+	t.Helper()
 	types := js.def(t, "type").Enum
 	for _, typ := range types {
 		if !mapread.ValidType(typ) {
