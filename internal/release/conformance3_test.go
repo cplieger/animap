@@ -12,18 +12,47 @@ var version3 = format{
 
 // Parts of the version 3 golden the rules below edit.
 const (
-	v3TV1     = `"tvdb":[{"season":1,"episode":1,"episode_ids":[9001]}]`
-	v3TMDB1   = `"tmdb_tv":[{"season":1,"episode":1,"episode_ids":[50001]}]`
-	v3Only    = `"tvdb_order_only":[{"episode_ids":[9101]}]`
-	v3Run200  = `{"kind":"regular","start":1,"end":1,"tvdb":[{"season":1,"episode":1}]}`
-	v3Row600  = `{"series":600,"dead":true,"merged_into":500}`
-	v3Seasons = `"seasons":[{"season":1,"ids":[7002,7005],"episodes":2},{"season":2,"ids":[7003],"episodes":2}]`
-	v3Runs    = `"episodes":[{"season":0,"episode":1,"episode_ids":[9000]},{"season":1,"episode":1,"episode_ids":[9001,9002,9003]}]`
-	v3AltRuns = `"seasons":[{"season":1,"ids":[7010],"episodes":3}],"episodes":[{"season":1,"episode":1,"episode_ids":[9001,9101,9003]}]`
-	v3Series7 = `{"series":700,"orders":[{"type":"official","id":1,"seasons":[{"season":1,"ids":[7700],"episodes":1}],"episodes":[{"season":1,"episode":1,"episode_ids":[9700]}]}]}`
+	v3TV1      = `"tvdb":[{"season":1,"episode":1,"episode_ids":[9001]}]`
+	v3TMDB1    = `"tmdb_tv":[{"season":1,"episode":1,"episode_ids":[50001]}]`
+	v3TMDB2    = `"tmdb_tv":[{"season":1,"episode":2,"episode_ids":[50002]}]`
+	v3Run4     = `{"kind":"regular","start":4,"end":4,"anidb_episode_ids":[1004]`
+	v3Special1 = `{"kind":"special","start":1,"end":1,"anidb_episode_ids":[1011],`
+	v3Only     = `"tvdb_order_only":[{"episode_ids":[9101]}]`
+	v3Run200   = `{"kind":"regular","start":1,"end":1,"tvdb":[{"season":1,"episode":1}]}`
+	v3Row600   = `{"series":600,"dead":true,"merged_into":500}`
+	v3Seasons  = `"seasons":[{"season":1,"ids":[7002,7005],"episodes":2},{"season":2,"ids":[7003],"episodes":2}]`
+	v3Runs     = `"episodes":[{"season":0,"episode":1,"episode_ids":[9000]},{"season":1,"episode":1,"episode_ids":[9001,9002,9003]}]`
+	v3AltRuns  = `"seasons":[{"season":1,"ids":[7010],"episodes":3}],"episodes":[{"season":1,"episode":1,"episode_ids":[9001,9101,9003]}]`
+	v3Series7  = `{"series":700,"orders":[{"type":"official","id":1,"seasons":[{"season":1,"ids":[7700],"episodes":1}],"episodes":[{"season":1,"episode":1,"episode_ids":[9700]}]}]}`
 )
 
 var version3Rules = []schemaRule{
+	{
+		name:     "`tvdb` last of the top-level members, after `entries`",
+		refused:  regexp.MustCompile(`(entries|tvdb) is out of order`),
+		accepted: [][2]string{{`],"tvdb":[{"series":500,`, `],"future":1,"tvdb":[{"series":500,`}},
+		broken:   [][2]string{{`"entries":[`, `"tvdb":[],"entries":[`}},
+	},
+	{
+		name:     "a run of regular episodes past `last` with none of `tvdb`, `tvdb_order_only`, `tmdb_tv` and `tmdb_movies`",
+		refused:  regexp.MustCompile(`ends past last\.`),
+		accepted: [][2]string{{v3Special1, v3Run4 + `},` + v3Special1}},
+		broken: [][2]string{
+			{v3Special1, v3Run4 + `,"tvdb":[]},` + v3Special1},
+			{v3Special1, v3Run4 + `,` + v3Only + `},` + v3Special1},
+			{v3Special1, v3Run4 + `,"tmdb_tv":[]},` + v3Special1},
+			{v3Special1, v3Run4 + `,"tmdb_movies":[30]},` + v3Special1},
+		},
+	},
+	{
+		name:    "every run maximal, where two runs are one only if their TMDB targets also keep show, season and `share` and move on by one episode, their order-only objects keep the series, and their other marks are equal",
+		refused: regexp.MustCompile(`so the two are one run`),
+		accepted: [][2]string{
+			{v3Only + `,` + v3TMDB2, `"tmdb_tv":[{"season":1,"episode":2,"episode_ids":[50002],"share":"repeat"}]`},
+			{v3Only + `,` + v3TMDB2, `"tmdb_tv":[{"season":2,"episode":2,"episode_ids":[50002]}]`},
+		},
+		broken: [][2]string{{v3Only + `,` + v3TMDB2, v3TMDB2}},
+	},
 	{
 		name:     "a TMDB target's `show` other than its row's `tmdb_tv_id`, and on a row with no `tmdb_tv_id`, a `show` on every TMDB target",
 		refused:  regexp.MustCompile(`names show \d+, the row's tmdb_tv_id|names no show on a row with no tmdb_tv_id`),

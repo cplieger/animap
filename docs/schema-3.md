@@ -1,6 +1,6 @@
 # animap.json schema, version 3
 
-Version 3 of `animap.json` is not published yet. This page describes it for programs that prepare for it. A machine-readable copy is [animap.schema-3.json](animap.schema-3.json), a JSON Schema (draft 2020-12). The Go module [mapread](../mapread/README.md) reads both versions.
+This page describes version 3 of `animap.json`. The first member of a file, `version`, says which version it has. A machine-readable copy is [animap.schema-3.json](animap.schema-3.json), a JSON Schema (draft 2020-12). The Go module [mapread](../mapread/README.md) reads both versions.
 
 Version 3 has every member of [version 2](schema.md), with the same meaning. It adds three things:
 
@@ -96,9 +96,12 @@ A target's `episode_ids` name episodes of the table. The official order of the s
 
 ## Order and checks
 
-The rules of [version 2](schema.md#order-and-checks) hold for version 3 too. Three of them reach further. Two runs are one run only when their `tmdb_tv`, `tvdb_order_only` and marks are alike as well. In the member order, `tvdb` follows `entries`. A run of regular episodes past `last` has none of `tvdb`, `tvdb_order_only`, `tmdb_tv` and `tmdb_movies`.
+The rules of [version 2](schema.md#order-and-checks) hold for version 3 too. The first three below widen a rule of version 2.
 
 - The JSON Schema cannot state these rules of version 3, which mapread checks when it reads:
+  - `tvdb` last of the top-level members, after `entries`
+  - a run of regular episodes past `last` with none of `tvdb`, `tvdb_order_only`, `tmdb_tv` and `tmdb_movies`
+  - every run maximal, where two runs are one only if their TMDB targets also keep show, season and `share` and move on by one episode, their order-only objects keep the series, and their other marks are equal
   - a TMDB target's `show` other than its row's `tmdb_tv_id`, and on a row with no `tmdb_tv_id`, a `show` on every TMDB target
   - an order-only object's `series` other than its row's `tvdb_id`, and on a row with no `tvdb_id`, a `series` on every object
   - one id per episode of its run in a TMDB target and in an order-only object

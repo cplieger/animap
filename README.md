@@ -74,7 +74,7 @@ It checks the file against its `.sha256`, prints the content hash and the counts
 
 ## API
 
-The format is described in [docs/schema.md](docs/schema.md), with a JSON Schema in [docs/animap.schema.json](docs/animap.schema.json). Version 3, which is not published yet, is described in [docs/schema-3.md](docs/schema-3.md). The Go module [mapread](mapread/README.md) reads it and answers the lookups.
+The format is described in [docs/schema.md](docs/schema.md), with a JSON Schema in [docs/animap.schema.json](docs/animap.schema.json). That page is for version 2 of the format, and [docs/schema-3.md](docs/schema-3.md) is for version 3. The first member of the file, `version`, says which one it has. The Go module [mapread](mapread/README.md) reads it and answers the lookups.
 
 - Top level: `version`, `generated_at`, `sources`, `attribution`, `anime` and `entries`.
 - Anime rows: `anidb_id`, `type`, `tvdb_id`, `mal_ids`, `last`, `episodes_listed` and `episodes`, the runs.
@@ -112,7 +112,7 @@ TVDB data is provided by [TheTVDB](https://thetvdb.com), which gives the series 
 ## Documentation
 
 - [The animap.json schema](docs/schema.md) lists every field and how to read an episode's placement.
-- [Version 3 of the schema](docs/schema-3.md) says what the next version adds.
+- [Version 3 of the schema](docs/schema-3.md) says what version 3 adds.
 - [mapread](mapread/README.md) is the Go module that reads, verifies and looks up the file.
 - [Data sources and licences](docs/sources.md) covers each source and its licence.
 
