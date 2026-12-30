@@ -226,7 +226,13 @@ func openAtEveryLevel(t *testing.T, name string) {
 }
 
 func TestVocabulariesMatchTheJSONSchemaEnums(t *testing.T) {
-	js := readSchema(t, version3.schema)
+	for _, name := range []string{version2.schema, version3.schema} {
+		t.Run(name, func(t *testing.T) { vocabulariesMatch(t, readSchema(t, name)) })
+	}
+}
+
+func vocabulariesMatch(t *testing.T, js jsonSchema) {
+	t.Helper()
 	types := js.def(t, "type").Enum
 	for _, typ := range types {
 		if !mapread.ValidType(typ) {

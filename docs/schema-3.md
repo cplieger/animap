@@ -12,7 +12,7 @@ Version 3 has every member of [version 2](schema.md), with the same meaning. It 
 
 | Where | Member | Type | Meaning |
 | --- | --- | --- | --- |
-| top level | `tvdb` | array | TheTVDB's episode orders, one row per series the file names, by `series`. It follows `entries`. See [Episode orders](#episode-orders). |
+| top level | `tvdb` | array | TheTVDB's episode orders, one row per series, by `series`. It follows `entries`. See [Episode orders](#episode-orders). |
 | anime row | `tmdb_tv_id` | integer | The TMDB TV show most of the anime's episodes are on. Every TMDB target without its own `show` is on it. |
 | run | `tmdb_tv` | array of TMDB targets | Where the episodes are on TMDB's TV shows. `[]` means they are on none. Absent means nothing is stated. See [TMDB targets](#tmdb-targets). |
 | run | `tvdb_order_only` | array | TheTVDB episode ids of the run that only another order than the official one places. See [Order-only episodes](#order-only-episodes). |
@@ -37,6 +37,8 @@ A TMDB target has the form of a TheTVDB target. Episode `start` plus `i` of the 
 | `episode_ids` | array of integers | One TMDB episode id per episode of the run, `start` first. A TMDB target always has them. |
 | `share` | string | How much of the TMDB episode each episode is. |
 
+An episode that no run covers has nothing stated on TMDB. Only `"tmdb_tv": []` says that an episode is on no TMDB TV show.
+
 One TMDB episode has one episode id in the whole file, and one id names one TMDB episode. Several AniDB episodes can name the same one.
 
 ## Parts and repeats
@@ -53,7 +55,7 @@ Several AniDB episodes can be one episode elsewhere, such as five short episodes
 
 ## Episode orders
 
-TheTVDB can list the same episodes of a series in several orders. The file's targets use the official order, which is the order of broadcast. The table `tvdb` has one row per series that the file names.
+TheTVDB can list the same episodes of a series in several orders. The file's targets use the official order, which is the order of broadcast. The table `tvdb` has rows only for series that the file names. A series has a row with `orders` when one of its targets has `episode_ids` or an order-only object names it. Any other series can have no row.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
@@ -62,8 +64,6 @@ TheTVDB can list the same episodes of a series in several orders. The file's tar
 | `orders_incomplete` | `true` | The series has another order that the file could not read. |
 | `dead` | `true` | TheTVDB removed the series. A dead row has no `orders`. |
 | `merged_into` | integer | On a dead row, the series that took its place, when TheTVDB names one. |
-
-A series that only an anime's `tvdb_id` names can have no row.
 
 An order has these fields:
 
@@ -81,7 +81,10 @@ To find AniDB's episode for season 2, episode 1 of the DVD order:
 
 1. In the series' row, take the order whose `type` is `dvd`.
 2. In its `episodes`, find the run that covers season 2, episode 1, and take the id there. Several runs can cover one episode, and then each has an id for it.
-3. Find the anime run whose `tvdb` target or `tvdb_order_only` holds that id.
+3. When a target of any anime run holds the id, it gives the episode's place in the official order. Every target at that place is an answer, with `episode_ids` or without.
+4. When no target holds the id, the runs whose `tvdb_order_only` holds it are the answer. When none does, the file does not say which AniDB episode it is.
+
+The AniDB episode is the run's `start` plus the number of episodes from the start of the target, or of the list, to the one you look for.
 
 ### Order-only episodes
 
@@ -89,11 +92,11 @@ Some TheTVDB episodes stand in another order and not in the official one, such a
 
 ### Targets and the table
 
-A target's `episode_ids` name episodes of the table. The series has a row with `orders`, and its official order has each id at the target's season and episode. Where TheTVDB has several episodes at one place, a target there has no `episode_ids`.
+A target's `episode_ids` name episodes of the table. The official order of the series has each id at the target's season and episode. Where TheTVDB has several episodes at one place, a target there has no `episode_ids`.
 
 ## Order and checks
 
-The rules of [version 2](schema.md#order-and-checks) hold for version 3 too. Two of them reach further. Two runs are one run only when their `tmdb_tv`, `tvdb_order_only` and marks are alike as well. In the member order, `tvdb` follows `entries`.
+The rules of [version 2](schema.md#order-and-checks) hold for version 3 too. Three of them reach further. Two runs are one run only when their `tmdb_tv`, `tvdb_order_only` and marks are alike as well. In the member order, `tvdb` follows `entries`. A run of regular episodes past `last` has none of `tvdb`, `tvdb_order_only`, `tmdb_tv` and `tmdb_movies`.
 
 - The JSON Schema cannot state these rules of version 3, which mapread checks when it reads:
   - a TMDB target's `show` other than its row's `tmdb_tv_id`, and on a row with no `tmdb_tv_id`, a `show` on every TMDB target
@@ -111,6 +114,10 @@ The rules of [version 2](schema.md#order-and-checks) hold for version 3 too. Two
   - a season's `episodes` equal to the number its runs place, and every run in a season that `seasons` lists
   - every run of an order maximal, and at a place with several episodes, a run for each
   - an episode id once in the official order and in one row only, and a season id once in the file
+
+## When a release changes
+
+The `content_hash` of a version 3 release covers `tvdb` too, beside the members it covers in [version 2](schema.md#when-a-release-changes).
 
 ## Size
 

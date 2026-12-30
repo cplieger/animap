@@ -196,9 +196,6 @@ write_notes() {
   if [ -n "$wn_passed" ]; then
     printf 'Published with a check overridden: %s (%s)\n\n' "$REASON" "$wn_passed"
   fi
-  if [ "$(jq -r .previous "$1")" = earlier-shape ]; then
-    printf 'This release changes the file to a new shape of format version 2, described in [docs/schema.md](https://github.com/%s/blob/main/docs/schema.md). Entries without an AniList id were removed by the change.\n\n' "$REPO"
-  fi
   if [ "$(jq -r '.version_changed // false' "$1")" = true ]; then
     wn_version=$(jq -r .version "$1")
     wn_page=docs/schema.md
@@ -206,6 +203,8 @@ write_notes() {
       wn_page=docs/schema-${wn_version}.md
     fi
     printf 'This release changes the file to version %s of the format, described in [%s](https://github.com/%s/blob/main/%s). A program that reads the file needs a reader that knows this version.\n\n' "$wn_version" "$wn_page" "$REPO" "$wn_page"
+  elif [ "$(jq -r .previous "$1")" = earlier-shape ]; then
+    printf 'This release changes the file to a new shape of format version 2, described in [docs/schema.md](https://github.com/%s/blob/main/docs/schema.md). Entries without an AniList id were removed by the change.\n\n' "$REPO"
   fi
   jq -r '.notice, ""' "$1"
   cat <<EOF
