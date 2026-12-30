@@ -187,6 +187,9 @@ func compare(prevPath string, acceptShrink bool, ok approval, v *verdict) error 
 		if err = v.Census.CheckShrink(*v.PreviousCensus, acceptShrink); err != nil {
 			// err names the first count alone, and counts fall together.
 			err = fmt.Errorf("%w; from %+v to %+v", err, *v.PreviousCensus, v.Census)
+		} else if prev.Version < 3 && v.Version >= 3 {
+			// The previous release says nothing of TMDB TV to compare with.
+			err = v.Census.CheckFloors(mapread.Census{EpisodesOnTMDBTV: release.Floors.EpisodesOnTMDBTV})
 		}
 	} else {
 		if err = v.Census.CheckFloors(statable(release.Floors, v.Version)); err != nil {

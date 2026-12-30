@@ -6,15 +6,18 @@ Each section below is one change that needs an edit in your code, newest first. 
 
 `Census` has an eighth count, `EpisodesOnTMDBTV`, in JSON `episodes_on_tmdb_tv`, 0 for a version 2 file. A program that only reads the file changes nothing. If yours publishes the file:
 
-1. Set `EpisodesOnTMDBTV` to 0 in the previous census before `CheckShrink` when your new file is version 2, or a change back from version 3 is refused.
-2. Write `Census` literals with field names.
+1. Set `EpisodesOnTMDBTV` in the floors you pass to `CheckFloors` for a version 3 file, and hold your first version 3 file to it too: the version 2 file before it has nothing to compare with.
+2. Set it to 0 in the previous census and in the floors when your new file is version 2, or a change back from version 3 is refused.
+3. Count the release you compare with anew, with `CensusOf` on its `animap.json`. A `census.json` you stored before has no such count, and an absent one reads as 0.
+4. Write `Census` literals with field names.
 
 ## Version 3 marks parts and repeats on TMDB too
 
-`TMDBPlacement` and `TMDBTarget` have the mark `Share`, and `AtTMDBTV` and `AtTMDBTVEpisodeID` answer with it in `Landing`. `mapread/v0.7.0-dev.2` reads a file with the mark and leaves it out.
+`TMDBPlacement` and `TMDBTarget` have the mark `Share`, and `AtTMDBTV` and `AtTMDBTVEpisodeID` answer with it in `Landing`. `mapread/v0.7.0-dev.2` and earlier can refuse a file with the mark, because they take two runs that only the mark tells apart for one run in two pieces.
 
-1. If your program looks for the whole file of a TMDB TV episode, leave out a `Landing` or `TMDBPlacement` whose `Share` is `SharePart`, as you do on TheTVDB.
-2. Write `TMDBPlacement` and `TMDBTarget` literals with field names.
+1. Move to this version before the first version 3 release, even if you already read version 3 with an earlier one, and change `Refresher`'s `BuildID` with it.
+2. If your program looks for the whole file of a TMDB TV episode, leave out a `Landing` or `TMDBPlacement` whose `Share` is `SharePart`, as you do on TheTVDB.
+3. Write `TMDBPlacement` and `TMDBTarget` literals with field names.
 
 ## Version 3 marks parts and repeats
 

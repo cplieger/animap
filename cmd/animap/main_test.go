@@ -309,8 +309,16 @@ func TestVerifyChangesTheVersionOnlyWhenApproved(t *testing.T) {
 		if _, err := verify(t, "-in", two); err != nil {
 			t.Errorf("verify of version 2 = %v, want no floor for what it cannot state", err)
 		}
-		if _, err := verify(t, "-in", three); !errors.Is(err, mapread.ErrShrunk) {
-			t.Errorf("verify of version 3 = %v, want ErrShrunk", err)
+		sum := sha256.Sum256(must(os.ReadFile(three)))
+		up := []string{"-in", three, "-previous", two, "-approved-sha256", hex.EncodeToString(sum[:])}
+		for name, args := range map[string][]string{"with no release": up[:2], "after version 2": up} {
+			if _, err := verify(t, args...); !errors.Is(err, mapread.ErrShrunk) {
+				t.Errorf("verify of version 3 %s = %v, want ErrShrunk", name, err)
+			}
+		}
+		release.Floors.EpisodesOnTMDBTV = len(ids)
+		if _, err := verify(t, up...); err != nil {
+			t.Errorf("verify of version 3 on its floor = %v", err)
 		}
 	})
 	for _, wrong := range []string{strings.Repeat("a", 64), "x"} {
