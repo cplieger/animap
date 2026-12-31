@@ -4,7 +4,7 @@ go 1.27.5
 
 require (
 	github.com/cplieger/animap/mapread v0.0.0-00010101000000-000000000000
-	github.com/cplieger/go/core v1.0.0-dev.15
+	github.com/cplieger/go/core v1.0.0-dev.20
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3
 )
 
