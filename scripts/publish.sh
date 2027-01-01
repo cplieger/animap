@@ -22,9 +22,8 @@
 #   DRY_RUN=1  stop before releasing; unset or empty is 0, and
 #     any value but 0 or 1 is read as 1
 #   GITHUB_OUTPUT  the file a dry run adds to: changed=true when it would
-#     release, unproven=true when it would not and this repository holds no
-#     attestation of the file the latest release has, which is then in
-#     DIR/released
+#     release, unproven=true when the export is released already and this
+#     repository holds no attestation of it
 #   GITHUB_SHA  the commit to tag; a dry run defaults to HEAD
 set -euo pipefail
 
@@ -184,22 +183,24 @@ check_tag() {
   fi
 }
 
-# keep_unproven is for a repository that moved: GitHub leaves the attestations
-# made before with the old owner.
-keep_unproven() {
+# tell_unproven asks for an attestation of the released file where this
+# repository holds none: GitHub leaves the ones made before a repository moved
+# with the old owner. Only the export itself is attested, byte for byte, since
+# the content hash leaves out the date and verify reads over unknown fields.
+tell_unproven() {
   if [ "$DRY_RUN" != 1 ] || [ -z "${GITHUB_OUTPUT:-}" ]; then
     return 0
   fi
-  ku_sum=$(sha256sum "$WORK/previous/animap.json" | cut -d ' ' -f 1)
-  if ! ku_found=$(gh_get "repos/${REPO}/attestations/sha256:${ku_sum}" '.attestations | length'); then
-    echo "publish: WARNING whether the latest release's file has an attestation is unknown; the next run asks again" >&2
+  tu_sum=$(cut -d ' ' -f 1 "$WORK/previous/animap.json.sha256")
+  if ! tu_found=$(gh_get "repos/${REPO}/attestations/sha256:${tu_sum}" '.attestations | length'); then
+    echo "publish: WARNING whether the released file has an attestation is unknown; the next run asks again" >&2
+  elif [ "${tu_found:-0}" -gt 0 ]; then
     return 0
-  fi
-  if [ "${ku_found:-0}" -eq 0 ]; then
-    mkdir -p "$1/released"
-    cp "$WORK/previous/animap.json" "$1/released"
+  elif cmp -s "$WORK/release/animap.json" "$WORK/previous/animap.json"; then
+    echo "publish: the released file has no attestation in ${REPO}"
     echo "unproven=true" >>"$GITHUB_OUTPUT"
-    echo "publish: the latest release's animap.json has no attestation in ${REPO}"
+  else
+    echo "publish: WARNING the released file has no attestation and is not this export's; a run with the EXPORT_TAG it came from attests it" >&2
   fi
 }
 
@@ -273,7 +274,6 @@ await_latest() {
 }
 
 release() {
-  export_dir=$1
   # What verify reads is the copy that is released.
   mkdir "$WORK/release"
   cp "$1/animap.json" "$1/animap.json.sha256" "$WORK/release"
@@ -298,7 +298,7 @@ release() {
   fi
   if [ "$(jq -r .changed "$WORK/stats.json")" != true ]; then
     echo "publish: content hash ${HASH} equals the latest release's, nothing to publish"
-    keep_unproven "$export_dir"
+    tell_unproven
     exit 0
   fi
 

@@ -35,7 +35,7 @@ setup_publish() {
 }
 
 # The commands publish.sh runs that are neither stubbed nor shell builtins.
-WRAPPED="cat cp dirname git grep jq mkdir mktemp mv rm sed tr wc"
+WRAPPED="cat cmp cp cut dirname git grep jq mkdir mktemp mv rm sed tr wc"
 
 # token_check [NAME]: the first lines of a stub or wrapper, which let the
 # token through only in NAME. It reads its own environment with builtins
@@ -119,6 +119,21 @@ case "$*" in
       echo 'gh: Not Found (HTTP 404)' >&2
       exit 1
     fi
+    ;;
+  "api $public/attestations/sha256:"*" --jq .attestations | length")
+    [ "$token" = public ] && [ "$2" = "$public/attestations/sha256:$(cut -d ' ' -f 1 "$STUB_DIR/previous/animap.json.sha256")" ] || exit 97
+    case "$(cat "$STUB_DIR/attestations")" in
+      none)
+        printf '{"message":"Not Found","status":"404"}\n'
+        echo 'gh: Not Found (HTTP 404)' >&2
+        exit 1
+        ;;
+      broken)
+        echo 'gh: Server Error (HTTP 502)' >&2
+        exit 1
+        ;;
+      *) cat "$STUB_DIR/attestations" ;;
+    esac
     ;;
   "api $public/git/refs -f ref=refs/tags/"*" -f sha=$SHA")
     [ "$token" = public ] && [ "$#" -eq 6 ] || exit 97
@@ -212,8 +227,9 @@ EOF
 # repository with only the given options set and the given arguments, under
 # $PUBLISH_SHELL (bash by default), setting _rc, _out, _err and _log. Each
 # run starts from the default answers: the latest export is
-# export-2026-10-20, there is a latest release and no tag today, and
-# verify finds a changed export after an earlier-shape release. verify
+# export-2026-10-20, there is a latest release with one attestation and no
+# tag today, and verify finds a changed export after an earlier-shape
+# release. verify
 # copies the sidecar it is given to $STUB_DIR/sidecar.given and the one it
 # writes to sidecar.written, and gh release create the released one to
 # sidecar.created. STUB_GO_FAILS, when set, is the error verify fails with.
@@ -230,6 +246,7 @@ publish() {
   printf '2026.10.21\n' >"$STUB_DIR/day"
   rm -f "$STUB_DIR/leaked" "$STUB_DIR/created" "$STUB_DIR/notes.created" "$STUB_DIR/sidecar."* "$STUB_DIR"/tags/* "$REPO_COPY/animap.json"
   printf 'v2026.10.20\n' >"$STUB_DIR/latest-release"
+  echo 1 >"$STUB_DIR/attestations"
   printf '{"version":2}\n' >"$STUB_DIR/previous/animap.json"
   (cd "$STUB_DIR/previous" && "$SHA256SUM" animap.json >animap.json.sha256)
   verdict earlier-shape true

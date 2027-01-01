@@ -213,7 +213,8 @@ STUB_GO_FAILS="$mismatch" publish "${dry[@]}"
   || no "checksum mismatch" "rc=$_rc log=$_log err=$_err"
 
 # --- 6. the comparison with the latest release ---------------------------------
-# The workflow attests a file only where its dry run says it would release one.
+# The workflow attests the export where its dry run says that it would release it, or that it is
+# released and has no attestation here.
 unchanged() { verdict comparable false; }
 previous_release() { verdict comparable true; }
 for case in "unchanged:" "previous_release:changed=true"; do
@@ -223,6 +224,30 @@ for case in "unchanged:" "previous_release:changed=true"; do
     && ok "a dry run of an export ${case%%:*} writes '${case#*:}' for the workflow" \
     || no "dry run output, ${case%%:*}" "rc=$_rc output=$(cat "$WORK/output") err=$_err"
 done
+released_export() {
+  unchanged
+  cp "$STUB_DIR/export/animap.json" "$STUB_DIR/export/animap.json.sha256" "$STUB_DIR/previous"
+}
+no_proof() { echo none >"$STUB_DIR/attestations"; }
+moved() { released_export && no_proof; }
+moved_other_bytes() { unchanged && no_proof; }
+moved_github_fails() { released_export && echo broken >"$STUB_DIR/attestations"; }
+for case in "released_export::" "moved:unproven=true:" \
+  "moved_other_bytes::the released file has no attestation and is not this export's" \
+  "moved_github_fails::whether the released file has an attestation is unknown"; do
+  IFS=: read -r name output warning <<<"$case"
+  : >"$WORK/output"
+  BEFORE_PUBLISH=$name publish "${dry[@]}" GITHUB_OUTPUT="$WORK/output"
+  [ "$_rc" -eq 0 ] && [ "$(cat "$WORK/output")" = "$output" ] && logged '/attestations/sha256:' \
+    && { [ -n "$warning" ] && [[ "$_err" == *"publish: WARNING $warning"* ]] || [ -z "$warning$_err" ]; } \
+    && ok "a dry run with nothing to release, $name, writes '$output' and warns '$warning'" \
+    || no "attestation of the released file, $name" "rc=$_rc output=$(cat "$WORK/output") out=$_out err=$_err log=$_log"
+done
+BEFORE_PUBLISH=moved publish "${dry[@]}" DRY_RUN=0 GITHUB_OUTPUT="$WORK/output"
+[ "$_rc" -eq 0 ] && ! logged '/attestations/' \
+  && ok "a release run with nothing to release asks for no attestation" \
+  || no "attestation in a release run" "rc=$_rc err=$_err log=$_log"
+
 BEFORE_PUBLISH=unchanged publish "${dry[@]}"
 [ "$_rc" -eq 0 ] && [[ "$_out" == *"publish: content hash $HASH equals the latest release's, nothing to publish"* ]] \
   && ! logged '/git/ref/tags/' && [[ "$_out" != *"DRY RUN"* ]] \

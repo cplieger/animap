@@ -66,7 +66,7 @@ gh attestation verify animap.json --repo cplieger/animap \
   --signer-workflow cplieger/animap/.github/workflows/publish.yaml --source-ref refs/heads/main
 ```
 
-The first command finds a damaged download. The second needs the [GitHub CLI](https://cli.github.com/), signed in, and proves that this workflow checked the file on `main`. Releases up to v2026.12.28 have no attestation. They carry a [cosign](https://docs.sigstore.dev/) signature, `animap.json.sigstore.json`.
+The first command finds a damaged download. The second needs the [GitHub CLI](https://cli.github.com/), signed in, and proves that this workflow checked the file on `main`. Releases before v2026.12.28 have no attestation. They carry a [cosign](https://docs.sigstore.dev/) signature, `animap.json.sigstore.json`.
 
 To run the publish checks on a file yourself, run this with Go from the repository root:
 

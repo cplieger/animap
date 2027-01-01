@@ -104,17 +104,13 @@ jobs:
           DRY_RUN: "1"
         run: bash scripts/publish.sh release "$RUNNER_TEMP/export"
       # Before the release, so that none is out without it. An attestation of a file that is never
-      # released does no harm.
+      # released does no harm. A file that is out already may wait for the next run, so it stops nothing.
       - name: Attest that this workflow checked the file
-        if: steps.verify.outputs.changed == 'true' && inputs.dry_run != true
+        if: (steps.verify.outputs.changed == 'true' || steps.verify.outputs.unproven == 'true') && inputs.dry_run != true
+        continue-on-error: ${{ steps.verify.outputs.changed != 'true' }}
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: ${{ runner.temp }}/export/animap.json
-      - name: Attest the file that is released already
-        if: steps.verify.outputs.unproven == 'true' && inputs.dry_run != true
-        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
-        with:
-          subject-path: ${{ runner.temp }}/export/released/animap.json
       - name: Publish
         if: steps.verify.outputs.changed == 'true' && inputs.dry_run != true
         env:
