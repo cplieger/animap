@@ -103,13 +103,18 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           DRY_RUN: "1"
         run: bash scripts/publish.sh release "$RUNNER_TEMP/export"
-      # Before the release, so none is ever without it: a later run finds the released file unchanged
-      # and does not come back to it. An attestation of a file that is never released does no harm.
+      # Before the release, so that none is out without it. An attestation of a file that is never
+      # released does no harm.
       - name: Attest that this workflow checked the file
         if: steps.verify.outputs.changed == 'true' && inputs.dry_run != true
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: ${{ runner.temp }}/export/animap.json
+      - name: Attest the file that is released already
+        if: steps.verify.outputs.unproven == 'true' && inputs.dry_run != true
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/export/released/animap.json
       - name: Publish
         if: steps.verify.outputs.changed == 'true' && inputs.dry_run != true
         env:
